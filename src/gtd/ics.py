@@ -31,6 +31,8 @@ from gtd.notion.config import get_config_value
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from icalendar import Component
+
 
 __all__ = [
     'FEED_URL_ENV',
@@ -102,9 +104,9 @@ def _get(url: str) -> str:
     return b''.join(chunks).decode('utf-8', errors='replace')
 
 
-def _is_busy(component: object) -> bool:
+def _is_busy(component: Component) -> bool:
     """Whether this block actually holds time."""
-    get = component.get  # type: ignore[attr-defined]
+    get = component.get
     if str(get('STATUS', '')).upper() == 'CANCELLED':
         return False
     if str(get('TRANSP', '')).upper() == 'TRANSPARENT':
@@ -113,14 +115,14 @@ def _is_busy(component: object) -> bool:
     return status not in _FREE_STATUSES
 
 
-def _as_google_event(component: object) -> dict | None:
+def _as_google_event(component: Component) -> dict | None:
     """Re-shape one occurrence into the dict Google's API would return.
 
     Matching Google's shape rather than inventing a third one is the
     whole trick: `gcal.group_days` and every renderer above it keep
     working with no idea a second source exists.
     """
-    get = component.get  # type: ignore[attr-defined]
+    get = component.get
     start = get('DTSTART')
     end = get('DTEND')
     if start is None:

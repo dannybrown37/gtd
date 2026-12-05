@@ -716,7 +716,8 @@ class _BrowseScreen(Protocol):
     the two members the helper reaches for rather than widening them.
     """
 
-    app: App
+    @property
+    def app(self) -> App: ...
 
     def _current_entry(self) -> ProjectEntry | None: ...
 
