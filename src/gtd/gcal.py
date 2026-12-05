@@ -24,8 +24,13 @@ import subprocess
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
+from typing import TYPE_CHECKING
 
 from gtd.notion.config import get_config_value
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 __all__ = [
@@ -334,7 +339,8 @@ def fetch_events(
     *,
     days: int = 7,
     since_days: int = 0,
-    runner: object = None,
+    runner: Callable[[list[str]], subprocess.CompletedProcess[str]]
+    | None = None,
 ) -> list[dict]:
     """Raw Google event dicts from `gfunk grind --json`, earliest first.
 
@@ -356,7 +362,7 @@ def fetch_events(
     ]
     call = _run if runner is None else runner
     try:
-        result = call(argv)  # type: ignore[operator]
+        result = call(argv)
     except FileNotFoundError as exc:
         raise CalendarUnavailableError(_MISSING_HINT) from exc
     except subprocess.TimeoutExpired as exc:
