@@ -12,3 +12,4 @@ build/
 *.key
 credentials*
 !credentials*.example
+.coverage

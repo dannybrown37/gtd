@@ -42,7 +42,8 @@ jobs:
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
 
       - name: Run tests
-        run: uv run --extra api pytest --cov=src --cov-report=term-missing tests/
+        # Fails if line coverage drops below fail_under in pyproject.toml.
+        run: uv run --extra api pytest --cov --cov-report=term-missing:skip-covered tests/
 
   bump:
     needs: [lint, test]

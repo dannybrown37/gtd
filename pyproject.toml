@@ -84,6 +84,13 @@ dev = [
 [tool.pytest.ini_options]
 addopts = "-n 6"
 
+[tool.coverage.run]
+source = ["src/gtd", "scripts"]
+
+[tool.coverage.report]
+# CI floor: `pytest --cov` fails below this. Raise it as coverage grows.
+fail_under = 73
+
 [tool.commitizen]
 name = "cz_conventional_commits"
 version_provider = "pep621"
