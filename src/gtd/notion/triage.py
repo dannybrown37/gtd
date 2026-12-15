@@ -1,7 +1,5 @@
 """Interactive triage flow for processing inbox items."""
 
-from dateutil import parser as dateparser
-
 from gtd.notion.client import (
     archive_page,
     build_property_update,
@@ -12,6 +10,7 @@ from gtd.notion.client import (
 )
 from gtd.notion.entries import (
     _entry_preview_text,
+    _parse_date_input,
     select_entry,
 )
 from gtd.notion.models import ProjectEntry
@@ -157,13 +156,7 @@ def _process_single_entry(entry: ProjectEntry) -> bool:  # noqa: C901, PLR0911, 
     due_date_input = prompt_input(
         'Due date (e.g. Jul 15, 2026-08-01, blank to skip): ',
     )
-    due_iso: str | None = None
-    if due_date_input:
-        parsed = dateparser.parse(due_date_input, fuzzy=True)
-        if parsed:
-            due_iso = parsed.strftime('%Y-%m-%d')
-        else:
-            print(f'  Could not parse "{due_date_input}", skipping due date.')
+    due_iso = _parse_date_input(due_date_input) if due_date_input else None
 
     # Follow-Up Date (required for Waiting For)
     if status == WAITING_FOR_STATUS:
@@ -177,14 +170,7 @@ def _process_single_entry(entry: ProjectEntry) -> bool:  # noqa: C901, PLR0911, 
         )
     follow_up_iso: str | None = None
     if follow_up_input:
-        parsed = dateparser.parse(follow_up_input, fuzzy=True)
-        if parsed:
-            follow_up_iso = parsed.strftime('%Y-%m-%d')
-        else:
-            print(
-                f'  Could not parse "{follow_up_input}", '
-                f'skipping follow-up date.',
-            )
+        follow_up_iso = _parse_date_input(follow_up_input)
     elif status == WAITING_FOR_STATUS:
         follow_up_iso = default_waiting_for_follow_up()
         print(f'  Follow-up date defaulted to {follow_up_iso}.')
