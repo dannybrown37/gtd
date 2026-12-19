@@ -95,7 +95,7 @@ source = ["src/gtd", "scripts"]
 
 [tool.coverage.report]
 # CI floor: `pytest --cov` fails below this. Raise it as coverage grows.
-fail_under = 73
+fail_under = 85
 
 [tool.commitizen]
 name = "cz_conventional_commits"
