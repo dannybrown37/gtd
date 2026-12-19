@@ -132,4 +132,4 @@ Steps are `storage.REVIEW_STEPS` — the TUI aliases it as `_GTD_REVIEW_STEPS`, 
 
 ## Releasing
 
-Fully automated via Conventional Commits. Push to `main` → CI lint/test → commitizen bumps version + tags → `publish.yml` publishes to PyPI via trusted publishing. See `NARRATIVE.md` for prerequisites.
+Fully automated via Conventional Commits. Push to `main` → CI lint/test → commitizen bumps version + tags → `publish.yml` publishes to PyPI via trusted publishing. The bump lives in `scripts/bump_and_push.sh`: only the run for the newest `main` commit releases, and it pushes commit + tag atomically. See `NARRATIVE.md` for prerequisites.
