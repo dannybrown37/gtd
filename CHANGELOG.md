@@ -1,3 +1,9 @@
+## v0.13.6 (2026-12-19)
+
+### Fix
+
+- bump the python-minor-and-patch group across 1 directory with 7 updates (#21)
+
 ## v0.13.5 (2026-10-15)
 
 ### Fix
