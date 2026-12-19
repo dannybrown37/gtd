@@ -171,7 +171,7 @@ def select_entry(
         Path(data_path).unlink(missing_ok=True)
         Path(script_path).unlink(missing_ok=True)
 
-    if not selection:
+    if not bool(selection):
         return None
     return entry_map[selection]
 
@@ -199,9 +199,9 @@ def _edit_notes(entry: ProjectEntry) -> None:
 def _collect_field_updates(  # noqa: C901, PLR0912
     entry: ProjectEntry,
     fields: list[str],
-) -> dict:
+) -> dict[str, Any]:
     """Prompt for updated values for the selected fields."""
-    kwargs: dict = {}
+    kwargs: dict[str, Any] = {}
 
     if 'Name' in fields:
         new_name = prompt_input(
@@ -231,7 +231,7 @@ def _collect_field_updates(  # noqa: C901, PLR0912
             contexts,
             prompt=f'"{entry.header}" → Context',
         )
-        if ctx:
+        if bool(ctx):
             kwargs['context'] = ctx
 
     if 'Status' in fields:
@@ -239,7 +239,7 @@ def _collect_field_updates(  # noqa: C901, PLR0912
             STATUSES,
             prompt=f'"{entry.header}" → Status',
         )
-        if status:
+        if bool(status):
             kwargs['status'] = status
             if status == 'Waiting For':
                 waiting_on = prompt_input(
@@ -251,9 +251,9 @@ def _collect_field_updates(  # noqa: C901, PLR0912
                 followup = prompt_input(
                     'Follow-up date (e.g. Friday, in 3 days): ',
                 )
-                if followup:
+                if bool(followup):
                     parsed = _parse_date_input(followup)
-                    if parsed:
+                    if bool(parsed):
                         kwargs['follow_up_date'] = parsed
 
     if 'Due date' in fields:
@@ -265,7 +265,7 @@ def _collect_field_updates(  # noqa: C901, PLR0912
                 kwargs['due_date'] = ''
             else:
                 result = _parse_date_input(due)
-                if result:
+                if bool(result):
                     kwargs['due_date'] = result
 
     if 'Follow-up date' in fields:
@@ -275,7 +275,7 @@ def _collect_field_updates(  # noqa: C901, PLR0912
                 kwargs['follow_up_date'] = ''
             else:
                 result = _parse_date_input(fup)
-                if result:
+                if bool(result):
                     kwargs['follow_up_date'] = result
 
     return kwargs
@@ -301,7 +301,7 @@ def _edit_entry_fields(entry: ProjectEntry) -> None:
         prompt=f'"{entry.header.strip()}" → Edit fields',
         preview_text=preview,
     )
-    if not fields:
+    if not bool(fields):
         return
 
     if 'Edit notes' in fields:
@@ -363,14 +363,14 @@ def list_entries(
 ) -> None:
     """List entries from the GTD Projects table."""
     filter_conditions = []
-    if status:
+    if bool(status):
         filter_conditions.append(
             {
                 'property': 'Status',
                 'select': {'equals': status},
             }
         )
-    if context:
+    if bool(context):
         filter_conditions.append(
             {
                 'property': 'Context',
@@ -387,7 +387,7 @@ def list_entries(
     pages = query_database(filter_obj=filter_obj)
     entries = [ProjectEntry.from_page(p) for p in pages]
 
-    if not status:
+    if not bool(status):
         for s in STATUSES:
             group = [e for e in entries if e.status == s]
             if group:

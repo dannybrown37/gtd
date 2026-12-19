@@ -68,7 +68,7 @@ def reschedule_only(entry: ProjectEntry) -> str | None:
     next_date = None
 
     inferred = _infer_reschedule_days(entry.header)
-    if inferred:
+    if bool(inferred):
         candidate = (datetime.now() + timedelta(days=inferred)).strftime(
             '%Y-%m-%d'
         )
@@ -80,10 +80,10 @@ def reschedule_only(entry: ProjectEntry) -> str | None:
         date_input = prompt_input(
             '  Reschedule to (e.g. tomorrow, Monday, Jul 15): ',
         )
-        if not date_input:
+        if not bool(date_input):
             return None
         next_date = _parse_date_input(date_input)
-        if not next_date:
+        if not bool(next_date):
             print('  Could not parse that date.')
             return None
 

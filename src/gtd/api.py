@@ -84,11 +84,13 @@ logger = logging.getLogger(__name__)
 # region Utils
 
 
-def require_auth(fn: Callable) -> Callable:
+def require_auth[**P, R](
+    fn: Callable[P, R],
+) -> Callable[P, R | _ErrorResponse]:
     @wraps(fn)
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R | _ErrorResponse:
         expected = os.environ.get('GTD_API_KEY')
-        if not expected:
+        if not bool(expected):
             logger.error('GTD_API_KEY not set on server')
             return jsonify(error='GTD_API_KEY not set on server'), 500
         auth = request.headers.get('Authorization', '')
@@ -121,7 +123,9 @@ def require_auth(fn: Callable) -> Callable:
     return wrapper
 
 
-def _entry_dict(e: ProjectEntry, excluded: list[str] | None = None) -> dict:
+def _entry_dict(
+    e: ProjectEntry, excluded: list[str] | None = None
+) -> dict[str, Any]:
     excluded = excluded or []
     return {k: v for k, v in asdict(e).items() if k not in excluded}
 
@@ -138,7 +142,7 @@ def _today_iso() -> str:
     return datetime.now().date().isoformat()
 
 
-def _get_page_by_id(page_id: str) -> dict | None:
+def _get_page_by_id(page_id: str) -> dict[str, Any] | None:
     """The raw Notion page, or None if it can't be fetched for any reason."""
     try:
         return get_page(page_id)
@@ -147,7 +151,7 @@ def _get_page_by_id(page_id: str) -> dict | None:
         return None
 
 
-def _page_entry(page: dict) -> ProjectEntry | None:
+def _page_entry(page: dict[str, Any]) -> ProjectEntry | None:
     """A raw Notion page as a ProjectEntry, or None if it isn't shaped so."""
     try:
         return ProjectEntry.from_page(page)
@@ -158,7 +162,7 @@ def _page_entry(page: dict) -> ProjectEntry | None:
 def _entry_response(page_id: str) -> tuple[Any, int]:
     """Fetch a page and render it as an entry dict, or an error tuple."""
     page = _get_page_by_id(page_id)
-    if not page:
+    if not bool(page):
         return jsonify(error=f'Entry {page_id} not found'), 404
     return jsonify(_entry_dict(ProjectEntry.from_page(page))), 200
 
@@ -206,13 +210,13 @@ def _validate_triage_status(status: str) -> _ErrorResponse | None:
 
 def _validate_and_set_context_or_list(
     status: str, context: str, list_category: str
-) -> _ErrorResponse | tuple[dict, None]:
+) -> _ErrorResponse | tuple[dict[str, str], None]:
     """Validate and set context or list_category.
 
     Returns (error_response, 400) if invalid, or (kwargs_dict, None) if valid.
     Performs case-insensitive matching and logs failures for debugging.
     """
-    kwargs: dict = {}
+    kwargs: dict[str, str] = {}
     error: _ErrorResponse | None = None
 
     if status == 'List':
@@ -271,32 +275,26 @@ def _validate_and_set_context_or_list(
 
 def _parse_triage_dates(
     due_date: str | None, follow_up_date: str | None
-) -> _ErrorResponse | tuple[dict, None]:
+) -> _ErrorResponse | tuple[dict[str, str], None]:
     """Parse and validate date strings.
 
     Returns (error_response, 400) if parsing fails, or (kwargs_dict, None).
     """
-    kwargs: dict = {}
+    kwargs: dict[str, str] = {}
 
-    if due_date:
+    if bool(due_date):
         try:
             parsed = dateparser.parse(due_date, fuzzy=True)
         except (ValueError, TypeError) as e:
             msg = f'Could not parse due_date "{due_date}": {e}'
             return jsonify(error=msg), 400
-        if parsed is None:
-            msg = f'Could not parse due_date "{due_date}"'
-            return jsonify(error=msg), 400
         kwargs['due_date'] = parsed.strftime('%Y-%m-%d')
 
-    if follow_up_date:
+    if bool(follow_up_date):
         try:
             parsed = dateparser.parse(follow_up_date, fuzzy=True)
         except (ValueError, TypeError) as e:
             msg = f'Could not parse follow_up_date "{follow_up_date}": {e}'
-            return jsonify(error=msg), 400
-        if parsed is None:
-            msg = f'Could not parse follow_up_date "{follow_up_date}"'
             return jsonify(error=msg), 400
         kwargs['follow_up_date'] = parsed.strftime('%Y-%m-%d')
 
@@ -318,7 +316,7 @@ def _apply_triage_updates(
 
     # Return updated entry
     updated_page = _get_page_by_id(page_id)
-    if updated_page:
+    if bool(updated_page):
         updated_entry = ProjectEntry.from_page(updated_page)
         return jsonify(_entry_dict(updated_entry)), 200
 
@@ -330,7 +328,7 @@ def _apply_triage_updates(
 # Endpoint definitions should be alphabetical
 
 
-def _pages_with_select(prop: str, value: str) -> list[dict]:
+def _pages_with_select(prop: str, value: str) -> list[dict[str, Any]]:
     """Every page whose `prop` select equals `value`."""
     return query_database(
         filter_obj={'property': prop, 'select': {'equals': value}},
@@ -370,7 +368,7 @@ def post_area() -> Any:
         return jsonify(error='name is required'), 400
     try:
         existing, _ = _resolve_area(name)
-        if existing:
+        if bool(existing):
             return jsonify(error=f'Area "{existing}" already exists'), 409
         add_area(name)
         return jsonify(areas=sorted(get_areas())), 201
@@ -385,7 +383,7 @@ def delete_area(name: str) -> Any:
     """Delete an Area of Focus. Mirrors the TUI's `-`."""
     try:
         canonical, _ = _resolve_area(unquote_plus(name))
-        if not canonical:
+        if not bool(canonical):
             return jsonify(error=f'Unknown area "{name}"'), 404
         # Removing the select option would orphan every entry still on it.
         occupied = len(_pages_with_select('Area', canonical))
@@ -414,7 +412,7 @@ def patch_area(name: str) -> Any:
         return jsonify(error='new_name is required'), 400
     try:
         canonical, available = _resolve_area(unquote_plus(name))
-        if not canonical:
+        if not bool(canonical):
             return jsonify(error=f'Unknown area "{name}"'), 404
         collision = {a.lower() for a in available} - {canonical.lower()}
         if new_name.lower() in collision:
@@ -462,7 +460,7 @@ def entries() -> Any:
     actionable now.
     """
     status = request.args.get('status')
-    if not status:
+    if not bool(status):
         return jsonify(error='status query parameter is required'), 400
     status = unquote_plus(status)
     if status not in STATUSES:
@@ -473,7 +471,7 @@ def entries() -> Any:
     context = request.args.get('context')
     found = entries_for_status(
         status,
-        context=unquote_plus(context) if context else None,
+        context=unquote_plus(context) if bool(context) else None,
         follow_up=request.args.get('follow_up'),
         today=_today_iso(),
     )
@@ -521,7 +519,7 @@ def get_entry_context(page_id: str) -> Any:
     from gtd.notion.models import entry_context_text
 
     page = _get_page_by_id(page_id)
-    if not page:
+    if not bool(page):
         return jsonify(error='Entry not found'), 404
     try:
         notes = get_page_body(page_id)
@@ -551,7 +549,7 @@ def put_notes(page_id: str) -> Any:
 def complete_step(page_id: str) -> Any:
     """Tick off the entry's current step, renumbering the rest. TUI's `X`."""
     page = _get_page_by_id(page_id)
-    if not page:
+    if not bool(page):
         return jsonify(error=f'Entry {page_id} not found'), 404
     entry = ProjectEntry.from_page(page)
     if not entry.next_step.strip():
@@ -576,7 +574,7 @@ def snooze(page_id: str) -> Any:
     body = request.get_json(force=True, silent=True) or {}
     if 'date' in body:
         target = _parse_iso_date(str(body['date']))
-        if not target:
+        if not bool(target):
             return jsonify(error=f'Unparseable date: {body["date"]}'), 400
     else:
         try:
@@ -651,7 +649,7 @@ def next_steps() -> Any:
     """Get actionable next steps, optionally filtered by context."""
     entries = next_steps_entries(_today_iso())
     context = request.args.get('context')
-    if context:
+    if bool(context):
         context = unquote_plus(context)
         entries = [e for e in entries if e.context == context]
     for entry in entries:
@@ -727,7 +725,7 @@ def post_list_category() -> Any:
         return jsonify(error='name is required'), 400
     try:
         existing, _ = _resolve_list_category(name)
-        if existing:
+        if bool(existing):
             return jsonify(error=f'Category "{existing}" already exists'), 409
         add_list_category(name)
         return jsonify(list_categories=sorted(get_list_categories())), 201
@@ -742,7 +740,7 @@ def delete_list_category(name: str) -> Any:
     """Delete an empty list category. Mirrors the TUI's `-`."""
     try:
         canonical, _ = _resolve_list_category(unquote_plus(name))
-        if not canonical:
+        if not bool(canonical):
             return jsonify(error=f'Unknown category "{name}"'), 404
         # Removing the select option would orphan every item still in it.
         occupied = len(_pages_with_select('List Category', canonical))
@@ -771,7 +769,7 @@ def patch_list_category(name: str) -> Any:
         return jsonify(error='new_name is required'), 400
     try:
         canonical, available = _resolve_list_category(unquote_plus(name))
-        if not canonical:
+        if not bool(canonical):
             return jsonify(error=f'Unknown category "{name}"'), 404
         collision = {c.lower() for c in available} - {canonical.lower()}
         if new_name.lower() in collision:
@@ -804,7 +802,7 @@ def post_list_item(category: str) -> Any:
     except Exception:
         logger.exception('Failed to fetch list categories')
         return jsonify(error='Could not retrieve list categories'), 500
-    if not canonical:
+    if not bool(canonical):
         return jsonify(
             error=(
                 f'Invalid list category "{category}". '
@@ -867,7 +865,7 @@ def get_list(category: str) -> Any:
 def _reschedule(page_id: str, raw_date: str) -> tuple[Response, int]:
     """Push a recurring item's next follow-up out instead of archiving it."""
     target = _parse_iso_date(raw_date)
-    if not target:
+    if not bool(target):
         return jsonify(error=f'Unparseable date: {raw_date}'), 400
     try:
         update_page(page_id, build_property_update(follow_up_date=target))
@@ -877,7 +875,7 @@ def _reschedule(page_id: str, raw_date: str) -> tuple[Response, int]:
 
 
 def _recurring_refusal(
-    page_id: str, page_data: dict, body: dict
+    page_id: str, page_data: dict[str, Any], body: dict[str, Any]
 ) -> tuple[Response, int] | None:
     """409 if archiving this page would silently destroy a recurring item."""
     if body.get('confirm_recurring'):
@@ -908,7 +906,7 @@ def done(page_id: str) -> Any:
     `/next-steps` doesn't send `status` and it had nothing to branch on.
     """
     page_data = _get_page_by_id(page_id)
-    if not page_data:
+    if not bool(page_data):
         return jsonify(error=f'Entry {page_id} not found'), 404
 
     body = request.get_json(force=True, silent=True) or {}
@@ -931,12 +929,12 @@ def done(page_id: str) -> Any:
 
 def _done_this_week() -> bool:
     last = storage.local_get_weekly_habit_date(storage.WEEKLY_REVIEW_HABIT)
-    if not last:
+    if not bool(last):
         return False
     return last >= storage.current_week_start()
 
 
-def _review_payload() -> dict:
+def _review_payload() -> dict[str, Any]:
     """The weekly review's checklist state.
 
     Always the `local_*` storage calls, never the routed ones: this server's
@@ -1055,7 +1053,7 @@ def triage(page_id: str) -> Any:  # noqa: PLR0911,C901
 
     # Get the entry to verify it exists
     page_data = _get_page_by_id(page_id)
-    if not page_data:
+    if not bool(page_data):
         logger.debug('Triage: entry not found %s', page_id)
         return jsonify(error=f'Entry {page_id} not found'), 404
     # Handle Delete
@@ -1080,7 +1078,7 @@ def triage(page_id: str) -> Any:  # noqa: PLR0911,C901
     if context_result[1] is not None:
         return context_result
 
-    kwargs: dict[str, str] = context_result[0]  # type: ignore[assignment]
+    kwargs = context_result[0]
     if not status:
         return jsonify(error='status is required'), 400
     kwargs['status'] = status

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Any
+
+from gtd.untyped import text_or_none
 
 
 __all__ = ['ProjectEntry', 'advance_steps', 'format_steps', 'parse_steps']
@@ -16,10 +19,10 @@ def parse_steps(text: str) -> list[str]:
     if not text:
         return []
     lines = [ln.strip() for ln in text.split('\n') if ln.strip()]
-    result = []
+    result: list[str] = []
     for line in lines:
         m = _NUMBERED_RE.match(line)
-        result.append(m.group(1) if m else line)
+        result.append(str(m.group(1)) if m else line)
     return result
 
 
@@ -54,7 +57,9 @@ class ProjectEntry:
     area: str = ''
 
     @classmethod
-    def from_page(cls: type[ProjectEntry], page: dict) -> ProjectEntry:
+    def from_page(
+        cls: type[ProjectEntry], page: dict[str, Any]
+    ) -> ProjectEntry:
         props = page['properties']
         return cls(
             page_id=page['id'],
@@ -91,32 +96,36 @@ class ProjectEntry:
         return len(self.steps)
 
 
-def _get_title(prop: dict) -> str:
+def _text(value: object) -> str:
+    return text_or_none(value) or ''
+
+
+def _get_title(prop: dict[str, Any]) -> str:
     title_list = prop.get('title', [])
     if not title_list:
         return ''
-    return title_list[0].get('plain_text', '')
+    return _text(title_list[0].get('plain_text'))
 
 
-def _get_select(prop: dict) -> str:
+def _get_select(prop: dict[str, Any]) -> str:
     select = prop.get('select')
     if not select:
         return ''
-    return select.get('name', '')
+    return _text(select.get('name'))
 
 
-def _get_rich_text(prop: dict) -> str:
+def _get_rich_text(prop: dict[str, Any]) -> str:
     texts = prop.get('rich_text', [])
     if not texts:
         return ''
-    return ' '.join(t.get('plain_text', '') for t in texts).strip()
+    return ' '.join(_text(t.get('plain_text')) for t in texts).strip()
 
 
-def _get_date(prop: dict) -> str | None:
+def _get_date(prop: dict[str, Any]) -> str | None:
     date = prop.get('date')
     if not date:
         return None
-    return date.get('start')
+    return text_or_none(date.get('start'))
 
 
 def entry_context_text(entry: ProjectEntry, notes: str = '') -> str:

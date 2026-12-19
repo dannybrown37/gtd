@@ -23,6 +23,10 @@ gtd = "gtd.cli:main"
 [tool.ty.src]
 include = ["src"]
 
+# ty has no strict mode; the nearest is every rule raised to an error.
+[tool.ty.rules]
+all = "error"
+
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -79,6 +83,8 @@ dev = [
     "pytest>=9.1.1",
     "pytest-cov>=7.1.0",
     "pytest-xdist>=3.8.0",
+    "ty>=1.5.0",
+    "types-python-dateutil>=2.9.0.20261218",
 ]
 
 [tool.pytest.ini_options]

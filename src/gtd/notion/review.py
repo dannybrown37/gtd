@@ -50,7 +50,7 @@ def review_someday() -> None:  # noqa: C901
             prompt=f'[{i}/{total}] "{entry.header.strip()}"',
             preview_text=preview,
         )
-        if not action:
+        if not bool(action):
             break
 
         if action == 'Update':
@@ -93,7 +93,7 @@ def brain_dump() -> None:
             ['Capture an idea', 'Done brainstorming'],
             prompt='Brain dump',
         )
-        if not action or action == 'Done brainstorming':
+        if not bool(action) or action == 'Done brainstorming':
             break
         capture_item()
         captured += 1
@@ -167,7 +167,7 @@ def _review_get_current() -> None:  # noqa: C901, PLR0912, PLR0915
                 prompt=f'[{i}/{total}] {entry.header.strip()}',
                 preview_text=preview,
             )
-            if not action:
+            if not bool(action):
                 break
 
             match action:
@@ -231,7 +231,7 @@ def _review_get_creative() -> None:
             ['Capture an idea', 'Done brainstorming'],
             prompt='Brain dump',
         )
-        if not action or action == 'Done brainstorming':
+        if not bool(action) or action == 'Done brainstorming':
             break
         capture_item()
         captured += 1

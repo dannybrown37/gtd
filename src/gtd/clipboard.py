@@ -28,7 +28,7 @@ _TOOLS: list[list[str]] = [
 def copy_text(text: str) -> bool:
     """Copy `text`. Returns False when no tool could take it."""
     for cmd in _TOOLS:
-        if not shutil.which(cmd[0]):
+        if shutil.which(cmd[0]) is None:
             continue
         try:
             result = subprocess.run(  # noqa: S603

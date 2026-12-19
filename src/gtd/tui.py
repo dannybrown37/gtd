@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, ClassVar
+from typing import ClassVar, TYPE_CHECKING, override
 
 from textual import on
 from textual.binding import Binding, BindingType
@@ -86,6 +86,7 @@ class InputModal(ModalScreen[str | None]):
         self._initial = initial
         self._subtitle = subtitle
 
+    @override
     def compose(self) -> ComposeResult:
         with Vertical(classes='modal-box'):
             yield Label(self._title, classes='modal-title')
@@ -143,6 +144,7 @@ class TwoFieldModal(ModalScreen[tuple[str, str] | None]):
         self._initial1 = initial1
         self._initial2 = initial2
 
+    @override
     def compose(self) -> ComposeResult:
         with Vertical(classes='modal-box'):
             yield Label(self._title, classes='modal-title')
@@ -234,13 +236,14 @@ class SelectModal(ModalScreen[str | None]):
         and they appear. They are only withheld while the query lacks it.
         """
         items = [i for i in self._all_items if query.lower() in i.lower()]
-        if self._hidden_prefix and self._hidden_prefix not in query:
+        if bool(self._hidden_prefix) and self._hidden_prefix not in query:
             items = [i for i in items if not i.startswith(self._hidden_prefix)]
         return items
 
+    @override
     def compose(self) -> ComposeResult:
         placeholder = 'tab → filter'
-        if self._hidden_prefix:
+        if bool(self._hidden_prefix):
             placeholder += f'  ·  {self._hidden_prefix} → people'
         with Vertical(classes='modal-box'):
             yield Label(self._title, classes='modal-title')
@@ -295,7 +298,7 @@ class SelectModal(ModalScreen[str | None]):
         # that guarantee the type checker can see.
         char = event.character
         browsing = lv.has_focus and event.is_printable and char is not None
-        if browsing and char is not None and char not in nav_keys:
+        if browsing and char not in nav_keys:
             inp.focus()
             inp.value += char
             inp.cursor_position = len(inp.value)
@@ -346,6 +349,7 @@ class ConfirmModal(ModalScreen[bool]):
         super().__init__()
         self._question = question
 
+    @override
     def compose(self) -> ComposeResult:
         with Vertical(classes='modal-box'):
             yield Label(self._question, classes='modal-title')

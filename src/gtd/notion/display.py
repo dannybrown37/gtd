@@ -12,9 +12,9 @@ def format_entry(entry: ProjectEntry, *, verbose: bool = False) -> str:
 
     if entry.next_step:
         lines.append(f'    Next: {entry.next_step}')
-    if entry.due_date:
+    if bool(entry.due_date):
         lines.append(f'    Due: {entry.due_date}')
-    if verbose and entry.follow_up_date:
+    if verbose and bool(entry.follow_up_date):
         lines.append(f'    Follow-up: {entry.follow_up_date}')
 
     return '\n'.join(lines)

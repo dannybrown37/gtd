@@ -376,11 +376,11 @@ def _interactive_menu(verbose: bool) -> None:  # noqa: C901, PLR0912, PLR0915
             selection = fzf_on_a_list(labels, prompt='GTD')
         except CancelAction:
             break
-        if not selection:
+        if not bool(selection):
             break
 
         action = label_to_action.get(selection)
-        if not action:
+        if not bool(action):
             continue
 
         try:
@@ -417,9 +417,11 @@ def _interactive_menu(verbose: bool) -> None:  # noqa: C901, PLR0912, PLR0915
 
                     contexts = get_select_options('Context')
                     ctx = fzf_on_a_list(contexts, prompt='Context')
-                    if ctx:
+                    if bool(ctx):
                         list_entries(context=ctx, verbose=verbose)
                         pause()
+                case _:
+                    continue
         except CancelAction:
             continue
 

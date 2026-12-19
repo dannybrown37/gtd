@@ -246,6 +246,10 @@ class TestResolveToken:
         with patch.dict('os.environ', {'NOTION_NOTES_TOKEN': 'env-token'}):
             assert _resolve_token({}) == 'env-token'
 
+    def test_token_that_is_not_text_is_ignored(self):
+        with patch.dict('os.environ', {'NOTION_NOTES_TOKEN': 'env-token'}):
+            assert _resolve_token({'token': 12345}) == 'env-token'
+
     def test_prompts_when_nothing_configured(self):
         with (
             patch.dict('os.environ', {}, clear=True),
