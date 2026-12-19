@@ -13,6 +13,8 @@ import pytest
 
 from gtd import ics, storage
 from gtd.notion import config
+
+from tests.tui_driver import isolate_local_state
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -35,11 +37,7 @@ def _answer_with(monkeypatch: pytest.MonkeyPatch, answer: Answer) -> None:
 
 @pytest.fixture
 def local(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.delenv('GTD_API_URL', raising=False)
-    monkeypatch.delenv('GTD_API_KEY', raising=False)
-    monkeypatch.setattr(config, 'CONFIG_PATH', tmp_path / 'config.json')
-    monkeypatch.setattr(storage, 'OUTPUT_PATH', tmp_path)
-    monkeypatch.setattr(storage, 'HABITS_PATH', tmp_path / 'habits.json')
+    isolate_local_state(monkeypatch, tmp_path)
 
 
 def test_a_feed_is_decoded_even_with_bad_bytes(

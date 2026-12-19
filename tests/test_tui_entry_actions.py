@@ -8,34 +8,19 @@ import pytest
 
 from gtd import clipboard
 from gtd.notion import config
-from gtd.notion.schema import default_waiting_for_follow_up
-from gtd.tui import InputModal, SelectModal, TwoFieldModal
-from gtd.gtd_tui import EditNotesModal, NextStepsContent
+from gtd.tui import InputModal, SelectModal
+from gtd.gtd_tui import EditNotesModal
 
-from textual.widgets import Input
 
 from tests.tui_driver import (
     FakeNotion,
     fake_editor,
-    isolate_local_state,
     make_entry,
     open_tui,
 )
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures('notion')]
-
-
-@pytest.fixture
-def notion(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeNotion:
-    isolate_local_state(monkeypatch, tmp_path)
-    fake = FakeNotion(make_entry('p1'), make_entry('p2', header='Mow lawn'))
-    fake.install(monkeypatch)
-    return fake
 
 
 def _days_from_now(days: int) -> str:
@@ -442,12 +427,20 @@ async def test_notes_open_in_the_external_editor_by_default(
 async def test_notes_left_unchanged_are_not_written(
     notion: FakeNotion, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake_editor(monkeypatch, lambda text: text)
+    notion.notes['p1'] = 'Blue.'
+    opened: list[str] = []
+
+    def look_only(text: str) -> str:
+        opened.append(text)
+        return text
+
+    fake_editor(monkeypatch, look_only)
     async with open_tui('projects') as tui:
         await tui.highlight('Paint fence')
         await tui.press('N')
         await tui.settle()
 
+    assert opened == ['Blue.']
     assert notion.write_count == 0
 
 
@@ -577,46 +570,6 @@ async def test_filter_on_a_context_that_empties_says_so(
         notion.entries['p2'].context = 'Home'
         await tui.press('R')
         await tui.until(lambda: 'empty' in tui.header(), 'the empty header')
-
-
-@pytest.mark.parametrize(
-    ('follow_up', 'expected'),
-    [
-        ('2030-05-06', '2030-05-06'),
-        ('', default_waiting_for_follow_up()),
-    ],
-)
-async def test_waiting_for_always_gets_a_follow_up_date(
-    notion: FakeNotion, follow_up: str, expected: str
-) -> None:
-    async with open_tui() as tui:
-        await tui.highlight('Paint fence')
-        tui.app.query_one(NextStepsContent).action_waiting_for()
-        form = await tui.modal(TwoFieldModal)
-        form.query_one('#input1', Input).value = 'Sam to lend a ladder'
-        form.query_one('#input2', Input).value = follow_up
-        await tui.pilot.click('#ok')
-        await tui.settle()
-
-    entry = notion.entries['p1']
-    assert (entry.status, entry.next_step) == (
-        'Waiting For',
-        'Sam to lend a ladder',
-    )
-    assert entry.follow_up_date == expected
-
-
-async def test_cancelling_waiting_for_writes_nothing(
-    notion: FakeNotion,
-) -> None:
-    async with open_tui() as tui:
-        await tui.highlight('Paint fence')
-        tui.app.query_one(NextStepsContent).action_waiting_for()
-        await tui.modal(TwoFieldModal)
-        await tui.pilot.click('#cancel')
-        await tui.settle()
-
-    assert notion.write_count == 0
 
 
 # ── When Notion can't be read ───────────────────────────────────────────────

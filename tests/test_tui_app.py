@@ -14,25 +14,12 @@ from gtd.notion import client
 from tests.tui_driver import (
     FakeNotion,
     Tui,
-    isolate_local_state,
     make_entry,
     open_tui,
 )
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures('notion')]
-
-
-@pytest.fixture
-def notion(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeNotion:
-    isolate_local_state(monkeypatch, tmp_path)
-    fake = FakeNotion(make_entry('p1'), make_entry('p2', header='Mow lawn'))
-    fake.install(monkeypatch)
-    return fake
 
 
 def _active(tui: Tui) -> str:
@@ -114,6 +101,7 @@ async def test_a_network_failure_is_a_toast_not_a_crash(
         await tui.choose('Name')
         await tui.fill('Stain fence')
         await tui.told(toast)
+        await tui.told('Recent changes may not be saved')
         assert tui.app.is_running
 
 

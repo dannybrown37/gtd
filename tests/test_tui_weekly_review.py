@@ -20,30 +20,14 @@ from tests.tui_driver import (
     FakeNotion,
     Tui,
     fake_editor,
-    isolate_local_state,
     make_entry,
     open_tui,
 )
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures('notion')]
 
 TOTAL = len(REVIEW_STEPS)
-
-
-@pytest.fixture
-def notion(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeNotion:
-    isolate_local_state(monkeypatch, tmp_path)
-    fake = FakeNotion(
-        make_entry('p1'),
-        make_entry('p2', header='Mow lawn'),
-    )
-    fake.install(monkeypatch)
-    return fake
 
 
 def _step(action: str) -> int:
@@ -133,7 +117,8 @@ async def test_reset_asks_first(*, yes: bool) -> None:
         await tui.confirm(yes=yes)
         if yes:
             await tui.told('Review progress reset')
-        await tui.settle_screen()
+        await tui.cancel(WeeklyReviewScreen)
+        await tui.settle()
 
     after = storage.load_review_state(TOTAL)
     assert after == ([False] * TOTAL if yes else before)

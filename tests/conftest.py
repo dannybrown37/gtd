@@ -18,10 +18,28 @@ ever wanted, give it its own explicitly-credentialled fixture rather than
 a flag any test can set.
 """
 
-from typing import Never
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Never
 
 import httpx
 import pytest
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from tests.tui_driver import FakeNotion
+
+
+@pytest.fixture
+def notion(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeNotion:
+    """Two active projects in a fake database, and no local state."""
+    from tests.tui_driver import FakeNotion, isolate_local_state, make_entry
+
+    isolate_local_state(monkeypatch, tmp_path)
+    fake = FakeNotion(make_entry('p1'), make_entry('p2', header='Mow lawn'))
+    fake.install(monkeypatch)
+    return fake
 
 
 @pytest.fixture

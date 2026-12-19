@@ -79,6 +79,7 @@ docstring-code-format = true
 
 [dependency-groups]
 dev = [
+    "anyio>=4.14.2",
     "commitizen>=4.10.0",
     "pytest>=9.1.1",
     "pytest-cov>=7.1.0",

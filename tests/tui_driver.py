@@ -262,9 +262,17 @@ class Tui:
 
     def rows(self) -> list[str]:
         return [
-            str(item.query_one(Label).render())
+            str(label.render())
             for item in self.list.query(ListItem)
+            for label in item.query(Label)
         ]
+
+    def _list_ready(self) -> bool:
+        """False while the list is being rebuilt: emptied, or half drawn."""
+        items = self.list.query(ListItem)
+        if not items:
+            return 'empty' in self.header()
+        return all(item.query(Label) for item in items)
 
     def detail(self) -> str:
         return str(self.pane.query_one('#entry-detail', Static).render())
@@ -291,13 +299,19 @@ class Tui:
                 None,
             )
 
-        await self.until(lambda: index() is not None, f'a row {text!r}')
+        await self.until(
+            lambda: self._list_ready() and index() is not None,
+            f'a row {text!r}',
+        )
         self.list.index = index()
         await self.pilot.pause()
 
     async def row_gone(self, text: str) -> None:
         await self.until(
-            lambda: not any(text in row for row in self.rows()),
+            lambda: (
+                self._list_ready()
+                and not any(text in row for row in self.rows())
+            ),
             f'row {text!r} to go',
         )
 
@@ -378,14 +392,9 @@ class Tui:
         )
 
     async def settle(self) -> None:
-        """Let every background write and fetch finish."""
+        """Let the background writes and fetches started so far finish."""
         await self.app.workers.wait_for_complete()
         await self.pilot.pause()
-
-    async def settle_screen(self) -> None:
-        """`settle` for use inside a modal, whose own worker never ends."""
-        for _ in range(5):
-            await self.pilot.pause()
 
 
 # Next Steps hosts the weekly review, whose triage step runs on the Inbox tab.

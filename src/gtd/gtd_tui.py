@@ -4364,7 +4364,12 @@ class GTDApp(App[None]):
             classified = _classify_network_error(error.error)
             if classified:
                 msg, severity = classified
-                self.notify(msg, severity=severity)
+                # The row may already show the change: most actions update the
+                # list first and write to Notion in the background.
+                self.notify(
+                    f'{msg}. Recent changes may not be saved; R to refresh',
+                    severity=severity,
+                )
                 return
         super()._handle_exception(error)
 
