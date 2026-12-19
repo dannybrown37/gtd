@@ -2,6 +2,7 @@
 
 import re
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 
@@ -36,7 +37,7 @@ def extract_agenda_context(header: str) -> str | None:
     return existing or candidate
 
 
-def _create_page(header: str) -> dict:
+def _create_page(header: str) -> dict[str, Any]:
     """Create a new page in the Projects database with Triage status."""
     db_id = get_projects_db_id()
     url = f'{NOTION_API_URL}/pages'
@@ -46,7 +47,7 @@ def _create_page(header: str) -> dict:
         'Notion-Version': NOTION_VERSION,
     }
 
-    properties: dict = {
+    properties: dict[str, Any] = {
         'Header': {
             'title': [{'text': {'content': header}}],
         },
@@ -63,7 +64,7 @@ def _create_page(header: str) -> dict:
     }
 
     agenda_context = extract_agenda_context(header)
-    if agenda_context:
+    if bool(agenda_context):
         if agenda_context not in get_contexts():
             add_context(agenda_context)
         name = agenda_context.removeprefix('@')
@@ -88,9 +89,9 @@ def _create_page(header: str) -> dict:
 
 def capture_item(header: str | None = None) -> None:
     """Capture a new item to the GTD inbox."""
-    if not header:
+    if not bool(header):
         header = prompt_input('What needs capturing? ')
-        if not header:
+        if not bool(header):
             print('Nothing to capture.')
             return
 

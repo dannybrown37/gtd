@@ -33,6 +33,7 @@ own (Recurring by follow-up date, Lists by category, the API by due date).
 
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Any
 
 from gtd.notion.client import query_database
 from gtd.notion.models import ProjectEntry
@@ -64,7 +65,7 @@ def _today_str() -> str:
 # region Next Steps
 
 
-def _active_date_clauses(today: str) -> list[dict]:
+def _active_date_clauses(today: str) -> list[dict[str, Any]]:
     """The date signals that admit a Current Project / Recurring item.
 
     The Due Date disjunct is what stops a snooze from burying a commitment:
@@ -80,7 +81,7 @@ def _active_date_clauses(today: str) -> list[dict]:
     ]
 
 
-def _today_filter(today: str) -> dict:
+def _today_filter(today: str) -> dict[str, Any]:
     """Build the Notion filter for today's actionable items.
 
     An item surfaces when its tickler has come due (Follow-Up Date on or
@@ -107,7 +108,7 @@ def _today_filter(today: str) -> dict:
     }
 
 
-def _waiting_for_due_clause(today: str) -> dict:
+def _waiting_for_due_clause(today: str) -> dict[str, Any]:
     """A delegated item on the day you said you'd chase it.
 
     Waiting For is otherwise deliberately absent from Next Steps -- a list
@@ -138,9 +139,9 @@ def is_due_today(entry: ProjectEntry, today: str) -> bool:
     """
     if entry.status == WAITING_FOR_STATUS:
         return bool(entry.follow_up_date and entry.follow_up_date <= today)
-    if entry.due_date and entry.due_date <= today:
+    if bool(entry.due_date) and entry.due_date <= today:
         return True
-    return not entry.follow_up_date or entry.follow_up_date <= today
+    return not bool(entry.follow_up_date) or entry.follow_up_date <= today
 
 
 def is_actionable(entry: ProjectEntry) -> bool:
@@ -170,7 +171,7 @@ def next_steps_entries(today: str | None = None) -> list[ProjectEntry]:
 # region Inbox
 
 
-def inbox_filter() -> dict:
+def inbox_filter() -> dict[str, Any]:
     """The one definition of "inbox": items needing triage.
 
     List items are reference material, not actions: they legitimately have
@@ -238,7 +239,9 @@ def needs_follow_up_date(entry: ProjectEntry) -> bool:
     only through a Follow-Up Date that has come due, so one with no date at
     all sits on the Waiting For tab forever, silently.
     """
-    return entry.status == WAITING_FOR_STATUS and not entry.follow_up_date
+    return entry.status == WAITING_FOR_STATUS and not bool(
+        entry.follow_up_date
+    )
 
 
 def drop_triaged_agenda_items(
@@ -273,7 +276,7 @@ def inbox_entries() -> list[ProjectEntry]:
 # region By status
 
 
-def _status_clause(status: str | Sequence[str]) -> dict:
+def _status_clause(status: str | Sequence[str]) -> dict[str, Any]:
     statuses = [status] if isinstance(status, str) else list(status)
     if len(statuses) == 1:
         return {'property': 'Status', 'select': {'equals': statuses[0]}}
@@ -284,7 +287,7 @@ def _status_clause(status: str | Sequence[str]) -> dict:
     }
 
 
-def _follow_up_clause(follow_up: str, today: str) -> dict:
+def _follow_up_clause(follow_up: str, today: str) -> dict[str, Any]:
     """Deferred (`future`) vs. actionable now (`due`).
 
     `due` has to admit an *unset* Follow-Up Date -- most entries never get
@@ -307,16 +310,16 @@ def status_filter(
     list_category: str | None = None,
     follow_up: str | None = None,
     today: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """The Notion filter behind `entries_for_status`."""
     clauses = [_status_clause(status)]
     if follow_up in {'future', 'due'}:
         clauses.append(_follow_up_clause(follow_up, today or _today_str()))
-    if context:
+    if bool(context):
         clauses.append(
             {'property': 'Context', 'select': {'equals': context}},
         )
-    if list_category:
+    if bool(list_category):
         clauses.append(
             {
                 'property': 'List Category',
@@ -350,9 +353,9 @@ def in_status_view(
     statuses = {status} if isinstance(status, str) else set(status)
     if entry.status not in statuses:
         return False
-    if context and entry.context != context:
+    if bool(context) and entry.context != context:
         return False
-    if list_category and entry.list_category != list_category:
+    if bool(list_category) and entry.list_category != list_category:
         return False
     if follow_up == 'future':
         return is_deferred(entry, today or _today_str())

@@ -1,6 +1,7 @@
 """Today view and snooze commands."""
 
 from datetime import datetime, timedelta
+from typing import Any
 
 
 __all__ = ['list_today', 'snooze_today']
@@ -54,14 +55,14 @@ def list_today() -> None:  # noqa: C901, PLR0912
             prompt=f'"{entry.header.strip()}"',
             preview_text=preview,
         )
-        if not action or action == 'Back to list':
+        if not bool(action) or action == 'Back to list':
             continue
 
         tomorrow = (datetime.now() + timedelta(days=1)).strftime('%Y-%m-%d')
 
         match action:
             case 'Reschedule':
-                if reschedule_only(entry):
+                if bool(reschedule_only(entry)):
                     actionable = [
                         e for e in actionable if e.page_id != entry.page_id
                     ]
@@ -80,18 +81,18 @@ def list_today() -> None:  # noqa: C901, PLR0912
                 waiting_on = prompt_input(
                     'Who/what are you waiting on? ',
                 )
-                if waiting_on:
+                if bool(waiting_on):
                     followup = prompt_input(
                         'Follow-up date (e.g. Friday, in 3 days): ',
                     )
                     follow_date = (
-                        _parse_date_input(followup) if followup else None
+                        _parse_date_input(followup) if bool(followup) else None
                     )
-                    kwargs: dict = {
+                    kwargs: dict[str, Any] = {
                         'status': 'Waiting For',
                         'next_step': waiting_on,
                     }
-                    if follow_date:
+                    if bool(follow_date):
                         kwargs['follow_up_date'] = follow_date
                     props = build_property_update(**kwargs)
                     update_page(entry.page_id, props)
@@ -112,6 +113,8 @@ def list_today() -> None:  # noqa: C901, PLR0912
                     ]
                 else:
                     print('  Cancelled.')
+            case _:
+                continue
 
 
 def snooze_today() -> None:
@@ -129,7 +132,7 @@ def snooze_today() -> None:
         multiple=True,
         prompt='Snooze until tomorrow',
     )
-    if not selections:
+    if not bool(selections):
         return
 
     selected_set = set(selections)

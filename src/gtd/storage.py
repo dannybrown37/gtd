@@ -13,6 +13,7 @@ import json
 import os
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 
 __all__ = [
@@ -50,14 +51,14 @@ def _remote_base() -> tuple[str, str] | None:
     """The configured API base URL and key, or None to stay local."""
     url = os.environ.get('GTD_API_URL') or _config_value('api_url')
     key = os.environ.get('GTD_API_KEY') or _config_value('api_key')
-    if not url or not key:
+    if not bool(url) or not bool(key):
         return None
     return url.rstrip('/'), key
 
 
 def _remote_request(
-    method: str, path: str, json_body: dict | None = None
-) -> dict:
+    method: str, path: str, json_body: dict[str, Any] | None = None
+) -> object:
     """Call the GTD API server. Raises OSError-family errors on failure."""
     import httpx
 
@@ -78,8 +79,10 @@ def _remote_request(
 
 
 def _remote_review(
-    method: str = 'GET', path: str = '/review', json_body: dict | None = None
-) -> dict | None:
+    method: str = 'GET',
+    path: str = '/review',
+    json_body: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
     """Review payload from the server, or None if it isn't usable."""
     if _remote_base() is None:
         return None
@@ -92,7 +95,11 @@ def _remote_review(
     return payload
 
 
-def _steps_done(payload: dict) -> list[bool]:
+def _date_or_none(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _steps_done(payload: dict[str, Any]) -> list[bool]:
     return [bool(step.get('done')) for step in payload['steps']]
 
 
@@ -112,7 +119,7 @@ REVIEW_STEPS: list[tuple[str, str]] = [
 ]
 
 
-def _write_habits(data: dict) -> None:
+def _write_habits(data: dict[str, Any]) -> None:
     """Persist the habits file, creating its directory if it isn't there.
 
     Nothing else creates `~/.local/share/gtd` — the config dir has its own
@@ -130,12 +137,12 @@ def local_get_weekly_habit_date(key: str) -> str | None:
     """Read the habit's last-done date from the local file."""
     if not HABITS_PATH.exists():
         return None
-    return json.loads(HABITS_PATH.read_text()).get(key)
+    return _date_or_none(json.loads(HABITS_PATH.read_text()).get(key))
 
 
 def local_set_weekly_habit_date(key: str) -> None:
     """Mark a habit done today in the local file."""
-    data: dict = {}
+    data: dict[str, Any] = {}
     if HABITS_PATH.exists():
         data = json.loads(HABITS_PATH.read_text())
     data[key] = datetime.now().date().isoformat()
@@ -158,7 +165,7 @@ def local_load_review_state(num_steps: int) -> list[bool]:
 
 def local_save_review_state(steps_done: list[bool]) -> None:
     """Write this week's step completion to the local file."""
-    data: dict = {}
+    data: dict[str, Any] = {}
     if HABITS_PATH.exists():
         data = json.loads(HABITS_PATH.read_text())
     data['review_state'] = {
@@ -199,7 +206,7 @@ def get_weekly_habit_date(key: str) -> str | None:
     if key == WEEKLY_REVIEW_HABIT:
         payload = _remote_review()
         if payload is not None:
-            return payload.get('last_done')
+            return _date_or_none(payload.get('last_done'))
     return local_get_weekly_habit_date(key)
 
 
@@ -215,7 +222,7 @@ def set_weekly_habit_date(key: str) -> None:
 def habit_done_this_week(key: str) -> bool:
     """True if this habit was last marked done in the current week."""
     last = get_weekly_habit_date(key)
-    if not last:
+    if not bool(last):
         return False
     return last >= current_week_start()
 

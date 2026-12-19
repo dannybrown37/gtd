@@ -24,7 +24,7 @@ import subprocess
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 from gtd.notion.config import get_config_value
 
@@ -102,7 +102,7 @@ def working_hours() -> tuple[time, time]:
 
 
 def _parse_time(raw: str | None, fallback: time) -> time:
-    if not raw:
+    if not bool(raw):
         return fallback
     try:
         return time.fromisoformat(raw)
@@ -151,7 +151,7 @@ def _to_local(raw: str) -> datetime:
     return parsed.astimezone().replace(tzinfo=None)
 
 
-def _parse_event(event: dict) -> CalEvent | None:
+def _parse_event(event: dict[str, Any]) -> CalEvent | None:
     start_raw = event.get('start') or {}
     if 'dateTime' not in start_raw:
         return None
@@ -170,7 +170,7 @@ def _parse_event(event: dict) -> CalEvent | None:
     )
 
 
-def _all_day_date(event: dict) -> date | None:
+def _all_day_date(event: dict[str, Any]) -> date | None:
     start_raw = event.get('start') or {}
     if 'dateTime' in start_raw or 'date' not in start_raw:
         return None
@@ -213,7 +213,7 @@ def _free_spans(
 
 
 def group_days(
-    events: list[dict],
+    events: list[dict[str, Any]],
     *,
     start: date,
     num_days: int,
@@ -341,7 +341,7 @@ def fetch_events(
     since_days: int = 0,
     runner: Callable[[list[str]], subprocess.CompletedProcess[str]]
     | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Raw Google event dicts from `gfunk grind --json`, earliest first.
 
     `runner` exists so tests can drive the subprocess boundary without
@@ -388,7 +388,7 @@ def fetch_events(
 
 def merged_events(
     *, days: int = 7, since_days: int = 0
-) -> tuple[list[dict], str | None]:
+) -> tuple[list[dict[str, Any]], str | None]:
     """Google plus every subscribed feed, in one list.
 
     Returns `(events, hint)`. The hint is set when Google specifically

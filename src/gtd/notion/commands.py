@@ -1,5 +1,7 @@
 """Manage commands: mark done, defer, waiting for, notion dispatch."""
 
+from typing import Any
+
 from gtd.notion.client import (
     archive_page,
     build_property_update,
@@ -57,11 +59,11 @@ def defer_entry() -> None:
     date_input = prompt_input(
         'Follow-up date (e.g. Monday, Jul 15, in 3 days): ',
     )
-    if not date_input:
+    if not bool(date_input):
         return
 
     date_str = _parse_date_input(date_input)
-    if not date_str:
+    if not bool(date_str):
         return
 
     props = build_property_update(follow_up_date=date_str)
@@ -93,19 +95,19 @@ def set_waiting_for() -> None:
         f'Follow-up date (blank for {default_follow_up}): ',
     )
     follow_up_date = (
-        _parse_date_input(followup) if followup else default_follow_up
+        _parse_date_input(followup) if bool(followup) else default_follow_up
     )
 
-    kwargs: dict = {'status': WAITING_FOR_STATUS}
+    kwargs: dict[str, Any] = {'status': WAITING_FOR_STATUS}
     if waiting_on:
         kwargs['next_step'] = waiting_on
-    if follow_up_date:
+    if bool(follow_up_date):
         kwargs['follow_up_date'] = follow_up_date
 
     props = build_property_update(**kwargs)
     update_page(entry.page_id, props)
     msg = f'✓ "{entry.header.strip()}" → Waiting For'
-    if follow_up_date:
+    if bool(follow_up_date):
         msg += f' (follow up {follow_up_date})'
     print(msg)
 

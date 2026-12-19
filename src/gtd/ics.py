@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import os
 from datetime import date, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 import httpx
 
@@ -68,7 +68,7 @@ def feed_urls() -> list[str]:
     than handed to a fetcher that would happily read `file:///`.
     """
     raw = os.environ.get(FEED_URL_ENV) or get_config_value(FEED_CONFIG_KEY)
-    if not raw:
+    if not bool(raw):
         return []
     found = []
     for part in raw.split(','):
@@ -115,7 +115,7 @@ def _is_busy(component: Component) -> bool:
     return status not in _FREE_STATUSES
 
 
-def _as_google_event(component: Component) -> dict | None:
+def _as_google_event(component: Component) -> dict[str, Any] | None:
     """Re-shape one occurrence into the dict Google's API would return.
 
     Matching Google's shape rather than inventing a third one is the
@@ -164,7 +164,7 @@ def _as_google_event(component: Component) -> dict | None:
     }
 
 
-def parse_events(text: str, *, start: date, end: date) -> list[dict]:
+def parse_events(text: str, *, start: date, end: date) -> list[dict[str, Any]]:
     """Expand one feed's recurrence into occurrences inside the window.
 
     Recurrence is the part worth delegating: this feed carries repeating
@@ -198,7 +198,7 @@ def fetch_events(
     since_days: int = 0,
     today: date | None = None,
     urls: Iterable[str] | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Every configured feed's events, in Google's shape.
 
     Never raises. A feed that is unreachable, expired or malformed is
@@ -208,7 +208,7 @@ def fetch_events(
     start = (today or date.today()) - timedelta(days=since_days)
     end = start + timedelta(days=since_days + days)
 
-    found: list[dict] = []
+    found: list[dict[str, Any]] = []
     for url in list(urls) if urls is not None else feed_urls():
         # Deliberately broad: one dead subscription must never blank out
         # the calendar, and there is nowhere useful to report it from a

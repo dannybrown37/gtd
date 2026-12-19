@@ -1,6 +1,7 @@
 """GTD Notion database schema definition — single source of truth."""
 
 from datetime import date, timedelta
+from typing import Any
 
 
 STATUSES = [
@@ -21,7 +22,7 @@ STATUS_ICONS = {
     'List': '📋',
 }
 
-DB_SCHEMA: dict = {
+DB_SCHEMA: dict[str, Any] = {
     'Header': {
         'title': {},
     },
@@ -92,7 +93,7 @@ def is_agenda_context(context: str | None) -> bool:
     people: `@Sam` means "next time I'm talking to Sam". Agenda items are
     complete with just a context and a date -- see `drop_triaged_agenda_items`.
     """
-    if not context:
+    if not bool(context):
         return False
     return context.startswith(AGENDA_CONTEXT_PREFIX)
 
@@ -109,7 +110,7 @@ def agenda_person_from_header(header: str | None) -> str | None:
     happens to mention someone, not an agenda entry. A trailing colon is
     stripped, and a bare sigil (`@`, `@:`) is not a person.
     """
-    if not header:
+    if not bool(header):
         return None
     first = header.strip().split(maxsplit=1)[0] if header.strip() else ''
     if not first.startswith(AGENDA_CONTEXT_PREFIX):
@@ -126,7 +127,7 @@ def strip_agenda_person(header: str) -> str:
     is nothing but the person keeps it.
     """
     person = agenda_person_from_header(header)
-    if not person:
+    if not bool(person):
         return header
     remainder = header.strip()[len(person) :].lstrip(':').strip()
     return remainder or person

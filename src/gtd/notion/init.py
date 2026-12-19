@@ -2,6 +2,7 @@
 
 import os
 import re
+from typing import Any
 
 import httpx
 
@@ -43,7 +44,7 @@ def _parse_notion_id(raw: str) -> str | None:
         re.IGNORECASE,
     )
     if match:
-        return match.group(1).replace('-', '')
+        return str(match.group(1)).replace('-', '')
     return None
 
 
@@ -88,10 +89,10 @@ def _create_database(token: str, parent_page_id: str) -> str:
         json=payload,
     )
     _handle_response(response)
-    return response.json()['id']
+    return str(response.json()['id'])
 
 
-def _get_existing_schema(token: str, db_id: str) -> dict:
+def _get_existing_schema(token: str, db_id: str) -> dict[str, Any]:
     """Fetch the current database schema."""
     url = f'{NOTION_API_URL}/databases/{db_id}'
     response = httpx.get(url, headers=_auth_headers(token))
@@ -107,7 +108,7 @@ def _upgrade_schema(token: str, db_id: str) -> list[str]:
     existing = _get_existing_schema(token, db_id)
     existing_props = existing.get('properties', {})
     changes: list[str] = []
-    patch_props: dict = {}
+    patch_props: dict[str, Any] = {}
 
     for prop_name, prop_def in DB_SCHEMA.items():
         if prop_name not in existing_props:
@@ -146,25 +147,28 @@ def _upgrade_schema(token: str, db_id: str) -> list[str]:
     return changes
 
 
-def _resolve_token(config: dict) -> str | None:
+def _resolve_token(config: dict[str, Any]) -> str | None:
     """Get token from config, env var, or prompt."""
-    token = config.get('token') or os.environ.get('NOTION_NOTES_TOKEN')
-    if token:
+    token = config.get('token')
+    if isinstance(token, str) and token:
         return token
+    env_token = os.environ.get('NOTION_NOTES_TOKEN')
+    if bool(env_token):
+        return env_token
     return prompt_input('Notion integration token: ')
 
 
-def _run_upgrade(config: dict) -> None:
+def _run_upgrade(config: dict[str, Any]) -> None:
     """Upgrade an existing database schema."""
     db_id = config.get('database_id') or os.environ.get(
         'NOTION_PROJECTS_DB_ID'
     )
-    if not db_id:
+    if not bool(db_id):
         print('No existing database configured. Run `gtd init` first.')
         return
 
     token = _resolve_token(config)
-    if not token:
+    if not bool(token):
         return
 
     print(f'  Upgrading database {db_id}...\n')
@@ -177,7 +181,7 @@ def _run_upgrade(config: dict) -> None:
         print('  ✓ Schema already up to date')
 
 
-def _run_fresh_init(config: dict) -> None:  # noqa: PLR0915
+def _run_fresh_init(config: dict[str, Any]) -> None:  # noqa: PLR0915
     """Create a new GTD database from scratch."""
     print('══════════════════════════════════')
     print('       🚀 GTD Setup')
@@ -187,7 +191,7 @@ def _run_fresh_init(config: dict) -> None:  # noqa: PLR0915
     if existing_db:
         print(f'  ⚠ Existing database: {existing_db}')
         confirm = prompt_input('  Overwrite? (y/N): ')
-        if not confirm or confirm.lower() != 'y':
+        if not bool(confirm) or confirm.lower() != 'y':
             print('  Cancelled.')
             return
         print()
@@ -204,7 +208,7 @@ def _run_fresh_init(config: dict) -> None:  # noqa: PLR0915
         print('  3. Name it (e.g. "GTD"), select your workspace')
         print('  4. Copy the "Internal Integration Secret"\n')
         token = prompt_input('  Paste token here: ')
-        if not token:
+        if not bool(token):
             return
 
     print('  Validating token...', end=' ', flush=True)
@@ -227,11 +231,11 @@ def _run_fresh_init(config: dict) -> None:  # noqa: PLR0915
     raw_input = prompt_input(
         '  Paste page URL or ID here: ',
     )
-    if not raw_input:
+    if not bool(raw_input):
         return
 
     parent_id = _parse_notion_id(raw_input)
-    if not parent_id:
+    if not bool(parent_id):
         print('  Error: Could not extract a Notion ID from input.')
         return
 

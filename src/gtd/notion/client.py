@@ -89,7 +89,7 @@ def _handle_response(response: httpx.Response) -> None:
 def get_token() -> str:
     """Get Notion token from config file or environment."""
     token = get_config_value('token') or os.environ.get('NOTION_NOTES_TOKEN')
-    if not token:
+    if not bool(token):
         print('Error: Notion token not configured.')
         print('Run `gtd init` to set up, or set NOTION_NOTES_TOKEN.')
         sys.exit(1)
@@ -101,7 +101,7 @@ def get_projects_db_id() -> str:
     db_id = get_config_value('database_id') or os.environ.get(
         'NOTION_PROJECTS_DB_ID',
     )
-    if not db_id:
+    if not bool(db_id):
         print('Error: GTD database not configured.')
         print('Run `gtd init` to set up, or set NOTION_PROJECTS_DB_ID.')
         sys.exit(1)
@@ -142,15 +142,15 @@ def _delete(url: str, **kw: Any) -> httpx.Response:  # noqa: ANN401
 def query_database(
     *,
     database_id: str | None = None,
-    filter_obj: dict | None = None,
+    filter_obj: dict[str, Any] | None = None,
     page_size: int = 100,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Query a Notion database and return all pages."""
     if database_id is None:
         database_id = get_projects_db_id()
     url = f'{NOTION_API_URL}/databases/{database_id}/query'
-    payload: dict = {'page_size': page_size}
-    if filter_obj:
+    payload: dict[str, Any] = {'page_size': page_size}
+    if bool(filter_obj):
         payload['filter'] = filter_obj
 
     all_results = []
@@ -170,7 +170,7 @@ def query_database(
 def get_database_schema(
     *,
     database_id: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Fetch database schema (properties and their options)."""
     if database_id is None:
         database_id = get_projects_db_id()
@@ -255,7 +255,7 @@ def get_areas() -> list[str]:
     return get_select_options('Area')
 
 
-def _area_options(schema: dict) -> list[dict]:
+def _area_options(schema: dict[str, Any]) -> list[dict[str, Any]]:
     """Existing Area options — tolerates the property not existing yet.
 
     Older databases predate the `Area` property; the first `add_area` call
@@ -382,14 +382,14 @@ def rename_context(old_name: str, new_name: str) -> None:
         update_page(page['id'], props)
 
 
-def get_page(page_id: str) -> dict:
+def get_page(page_id: str) -> dict[str, Any]:
     """Retrieve a single Notion page."""
     response = _get(f'{NOTION_API_URL}/pages/{page_id}')
     _handle_response(response)
     return response.json()
 
 
-def update_page(page_id: str, properties: dict) -> dict:
+def update_page(page_id: str, properties: dict[str, Any]) -> dict[str, Any]:
     """Update a Notion page's properties."""
     url = f'{NOTION_API_URL}/pages/{page_id}'
     payload = {'properties': properties}
@@ -406,7 +406,7 @@ BLOCK_PREFIXES = {
 }
 
 
-def _extract_block_text(block: dict) -> str | None:
+def _extract_block_text(block: dict[str, Any]) -> str | None:
     """Extract text from a supported block type."""
     btype = block['type']
     prefix = BLOCK_PREFIXES.get(btype)
@@ -433,7 +433,7 @@ def get_page_body(page_id: str) -> str:
     return '\n'.join(lines)
 
 
-def append_page_note(page_id: str, text: str) -> dict:
+def append_page_note(page_id: str, text: str) -> dict[str, Any]:
     """Append a paragraph block to a page's body."""
     url = f'{NOTION_API_URL}/blocks/{page_id}/children'
     payload = {
@@ -530,9 +530,9 @@ def build_property_update(  # noqa: C901, PLR0912
     success_condition: str | None = None,
     due_date: str | None = None,
     follow_up_date: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Build a properties dict for a page update."""
-    props: dict = {}
+    props: dict[str, Any] = {}
     if name is not None:
         props['Header'] = {'title': [{'text': {'content': name}}]}
     if status is not None:
@@ -585,7 +585,7 @@ def build_property_update(  # noqa: C901, PLR0912
     return props
 
 
-def archive_page(page_id: str) -> dict:
+def archive_page(page_id: str) -> dict[str, Any]:
     """Move a Notion page to trash."""
     url = f'{NOTION_API_URL}/pages/{page_id}'
     payload = {'in_trash': True}

@@ -92,8 +92,8 @@ Some calendars — a published Exchange/Outlook feed, for one — hand out an `.
 ### Key Textual conventions
 
 - **Never use `priority=True` on `GTDApp.BINDINGS`** — breaks modals. `TestQuitIsNotPriority` guards this.
-- Use `@work` for all async actions with `push_screen_wait`. `@work(thread=True)` for blocking Notion calls.
-- **Never `await` a `@work`-decorated method** — extract core logic into a plain `async def`.
+- Use `@work()` for all async actions with `push_screen_wait`. Keep the parentheses: bare `@work` type-checks as `Unknown`. `@work(thread=True)` for blocking Notion calls.
+- **Never `await` a `@work()`-decorated method** — extract core logic into a plain `async def`.
 - `check_action` must return explicit `True`/`False`, not `None`.
 - Always call `self.app.refresh_bindings()` after selection changes affecting `check_action`.
 - Use `remove_list_item(lv, item)` from `tui.py`, never bare `item.remove()`.
@@ -125,6 +125,7 @@ Steps are `storage.REVIEW_STEPS` — the TUI aliases it as `_GTD_REVIEW_STEPS`, 
 
 - **uv** for deps (`uv run`, `uv sync`)
 - **ruff** for lint/format — `uv run ruff check src/` must pass
+- **ty** — `uv run --extra api ty check`, every rule an error; fix the type, don't add an ignore
 - **pytest** — `uv run pytest`
 - **coverage** — `uv run --extra api pytest --cov`; CI fails below `fail_under` in `pyproject.toml`
 - Python 3.12+, Textual >= 0.71, httpx, click, python-dateutil

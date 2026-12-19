@@ -38,7 +38,7 @@ def _process_single_entry(entry: ProjectEntry) -> bool:  # noqa: C901, PLR0911, 
 
     # Status -- agenda items are always Current Project, so don't ask.
     status: str | None
-    if agenda_person:
+    if bool(agenda_person):
         status = AGENDA_STATUS
     else:
         status = fzf_on_a_list(
@@ -46,14 +46,14 @@ def _process_single_entry(entry: ProjectEntry) -> bool:  # noqa: C901, PLR0911, 
             prompt=f'"{entry.header}" → Status',
             preview_text=preview,
         )
-        if not status:
+        if not bool(status):
             return False
 
         if status == 'Delete':
             confirm = prompt_input(
                 f'  Delete "{entry.header.strip()}"? (y/N): '
             )
-            if confirm and confirm.lower() == 'y':
+            if bool(confirm) and confirm.lower() == 'y':
                 archive_page(entry.page_id)
                 print(f'  ✓ "{entry.header.strip()}" deleted')
                 return True
@@ -66,7 +66,7 @@ def _process_single_entry(entry: ProjectEntry) -> bool:  # noqa: C901, PLR0911, 
         from gtd.notion.client import get_areas
 
         area = entry.area or None
-        if not area:
+        if not bool(area):
             area = fzf_on_a_list(
                 sorted(get_areas()),
                 prompt=f'"{entry.header}" → Area',
@@ -80,7 +80,7 @@ def _process_single_entry(entry: ProjectEntry) -> bool:  # noqa: C901, PLR0911, 
 
     # Context (skip for List items)
     context = None
-    if status != 'List' and agenda_person:
+    if status != 'List' and bool(agenda_person):
         # The header already named the person -- don't ask again. Creating
         # the select option is idempotent, so a known person is a no-op.
         from gtd.notion.client import add_context
@@ -99,11 +99,11 @@ def _process_single_entry(entry: ProjectEntry) -> bool:  # noqa: C901, PLR0911, 
                 [*contexts, '[+ Add new]', '[- Remove]'],
                 prompt=f'"{entry.header}" → Context',
             )
-            if not context:
+            if not bool(context):
                 return False
             if context == '[+ Add new]':
                 new_ctx = prompt_input('New context name: ')
-                if new_ctx:
+                if bool(new_ctx):
                     add_context(new_ctx)
                     contexts = sorted(get_select_options('Context'))
                 continue
@@ -113,7 +113,7 @@ def _process_single_entry(entry: ProjectEntry) -> bool:  # noqa: C901, PLR0911, 
                     remove_opts,
                     prompt='Remove context',
                 )
-                if remove_ctx:
+                if bool(remove_ctx):
                     remove_context(remove_ctx)
                     contexts = sorted(get_select_options('Context'))
                 continue
@@ -123,19 +123,21 @@ def _process_single_entry(entry: ProjectEntry) -> bool:  # noqa: C901, PLR0911, 
     list_category = None
     if status == 'List':
         list_category = entry.list_category or None
-        if not list_category:
+        if not bool(list_category):
             categories = get_list_categories()
             list_category = fzf_on_a_list(
                 categories,
                 prompt=f'"{entry.header}" → List Category',
             )
-            if not list_category:
+            if not bool(list_category):
                 return False
 
     # Next Actionable Step
     next_step = None
     success_condition = None
-    if status != 'List' and not (agenda_person or is_agenda_context(context)):
+    if status != 'List' and not (
+        bool(agenda_person) or is_agenda_context(context)
+    ):
         if status == 'Waiting For':
             next_step = prompt_input(
                 'Who/what are you waiting on? ',
@@ -156,7 +158,9 @@ def _process_single_entry(entry: ProjectEntry) -> bool:  # noqa: C901, PLR0911, 
     due_date_input = prompt_input(
         'Due date (e.g. Jul 15, 2026-08-01, blank to skip): ',
     )
-    due_iso = _parse_date_input(due_date_input) if due_date_input else None
+    due_iso = (
+        _parse_date_input(due_date_input) if bool(due_date_input) else None
+    )
 
     # Follow-Up Date (required for Waiting For)
     if status == WAITING_FOR_STATUS:
@@ -169,7 +173,7 @@ def _process_single_entry(entry: ProjectEntry) -> bool:  # noqa: C901, PLR0911, 
             'Follow-up date (blank to skip): ',
         )
     follow_up_iso: str | None = None
-    if follow_up_input:
+    if bool(follow_up_input):
         follow_up_iso = _parse_date_input(follow_up_input)
     elif status == WAITING_FOR_STATUS:
         follow_up_iso = default_waiting_for_follow_up()
@@ -208,7 +212,7 @@ def process_triage() -> None:
         process_all = '▶ Process all in order'
         choices = [process_all, 'Pick one']
         choice = fzf_on_a_list(choices, prompt='Triage')
-        if not choice:
+        if not bool(choice):
             return
         if choice == process_all:
             items_to_process = entries
