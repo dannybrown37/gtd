@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from gtd.untyped import text_or_none
+
 
 __all__ = ['ProjectEntry', 'advance_steps', 'format_steps', 'parse_steps']
 
@@ -95,8 +97,7 @@ class ProjectEntry:
 
 
 def _text(value: object) -> str:
-    """`value` if it is text, else ''. Notion's JSON is untyped."""
-    return value if isinstance(value, str) else ''
+    return text_or_none(value) or ''
 
 
 def _get_title(prop: dict[str, Any]) -> str:
@@ -124,7 +125,7 @@ def _get_date(prop: dict[str, Any]) -> str | None:
     date = prop.get('date')
     if not date:
         return None
-    return _text(date.get('start')) or None
+    return text_or_none(date.get('start'))
 
 
 def entry_context_text(entry: ProjectEntry, notes: str = '') -> str:

@@ -416,6 +416,14 @@ class TestRemoteReviewBackend:
         self._stub(monkeypatch, payload)
         assert get_weekly_habit_date('weekly_review') == '2026-08-19'
 
+    def test_review_date_that_is_not_text_reads_as_never_done(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        payload = self._payload([False] * len(REVIEW_STEPS))
+        payload['last_done'] = 20260819
+        self._stub(monkeypatch, payload)
+        assert get_weekly_habit_date('weekly_review') is None
+
     def test_other_habits_stay_local(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:

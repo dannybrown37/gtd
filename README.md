@@ -348,6 +348,7 @@ src/gtd/
 ├── storage.py      # Storage for weekly review state and habit dates.
 ├── tui.py          # Shared Textual widgets and modals for the GTD TUI.
 ├── ui.py           # fzf helpers, prompts, and formatting shared across CLI commands.
+├── untyped.py      # Narrowing for values read out of JSON, which carries no types.
 ├── version.py      # Single source of the running version, read from installed package metadata.
 ├── notion/
 │   ├── capture.py  # Quick-capture items to the GTD inbox (Notion Projects table).

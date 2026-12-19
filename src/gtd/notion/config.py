@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from gtd.untyped import text_or_none
+
 
 CONFIG_DIR = Path.home() / '.config' / 'gtd'
 CONFIG_PATH = CONFIG_DIR / 'config.json'
@@ -24,5 +26,4 @@ def save_config(config: dict[str, Any]) -> None:
 
 def get_config_value(key: str) -> str | None:
     """Get a single text config value, or None if it is unset or not text."""
-    value = load_config().get(key)
-    return value if isinstance(value, str) else None
+    return text_or_none(load_config().get(key))

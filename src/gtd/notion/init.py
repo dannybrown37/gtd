@@ -10,6 +10,7 @@ from gtd.notion.client import NOTION_API_URL, NOTION_VERSION, _handle_response
 from gtd.notion.config import load_config, save_config
 from gtd.notion.schema import DB_SCHEMA, STATUSES
 from gtd.ui import prompt_input
+from gtd.untyped import text_or_none
 
 _HTTP_OK = 200
 
@@ -149,12 +150,11 @@ def _upgrade_schema(token: str, db_id: str) -> list[str]:
 
 def _resolve_token(config: dict[str, Any]) -> str | None:
     """Get token from config, env var, or prompt."""
-    token = config.get('token')
-    if isinstance(token, str) and token:
+    token = text_or_none(config.get('token')) or os.environ.get(
+        'NOTION_NOTES_TOKEN'
+    )
+    if bool(token):
         return token
-    env_token = os.environ.get('NOTION_NOTES_TOKEN')
-    if bool(env_token):
-        return env_token
     return prompt_input('Notion integration token: ')
 
 

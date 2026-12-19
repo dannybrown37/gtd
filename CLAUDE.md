@@ -18,6 +18,7 @@ src/gtd/
 ├── ics.py          # Subscribed iCalendar feeds (work Outlook, etc.)
 ├── storage.py      # Local JSON I/O (~/.local/share/gtd/)
 ├── ui.py           # fzf helpers
+├── untyped.py      # Narrows values read from JSON
 ├── webapp/         # Static PWA frontend (index.html, app.js, styles.css)
 └── notion/
     ├── client.py   # Notion REST API client (httpx)
@@ -125,7 +126,7 @@ Steps are `storage.REVIEW_STEPS` — the TUI aliases it as `_GTD_REVIEW_STEPS`, 
 
 - **uv** for deps (`uv run`, `uv sync`)
 - **ruff** for lint/format — `uv run ruff check src/` must pass
-- **ty** — `uv run --extra api ty check`, every rule an error; fix the type, don't add an ignore
+- **ty** — `uv run --extra api ty check`, every rule an error; fix the type, don't add an ignore. `bool(x)` on an `X | None` is deliberate: ty rejects the bare test
 - **pytest** — `uv run pytest`
 - **coverage** — `uv run --extra api pytest --cov`; CI fails below `fail_under` in `pyproject.toml`
 - Python 3.12+, Textual >= 0.71, httpx, click, python-dateutil

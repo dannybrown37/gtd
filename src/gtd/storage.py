@@ -15,6 +15,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from gtd.untyped import text_or_none
+
 
 __all__ = [
     'OUTPUT_PATH',
@@ -95,10 +97,6 @@ def _remote_review(
     return payload
 
 
-def _date_or_none(value: object) -> str | None:
-    return value if isinstance(value, str) else None
-
-
 def _steps_done(payload: dict[str, Any]) -> list[bool]:
     return [bool(step.get('done')) for step in payload['steps']]
 
@@ -137,7 +135,7 @@ def local_get_weekly_habit_date(key: str) -> str | None:
     """Read the habit's last-done date from the local file."""
     if not HABITS_PATH.exists():
         return None
-    return _date_or_none(json.loads(HABITS_PATH.read_text()).get(key))
+    return text_or_none(json.loads(HABITS_PATH.read_text()).get(key))
 
 
 def local_set_weekly_habit_date(key: str) -> None:
@@ -206,7 +204,7 @@ def get_weekly_habit_date(key: str) -> str | None:
     if key == WEEKLY_REVIEW_HABIT:
         payload = _remote_review()
         if payload is not None:
-            return _date_or_none(payload.get('last_done'))
+            return text_or_none(payload.get('last_done'))
     return local_get_weekly_habit_date(key)
 
 
