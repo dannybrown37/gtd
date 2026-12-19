@@ -67,8 +67,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-      # No concurrency group: GitHub cancels the older pending run, which can be
-      # the one for the newest commit. The script makes overlap safe instead.
+      # No concurrency group: by default it cancels the waiting run, which can be
+      # the newest commit's. The script makes overlapping runs safe instead.
       - name: Bump version and tag
         env:
           REF_NAME: ${{ github.ref_name }}
