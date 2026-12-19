@@ -95,6 +95,7 @@ Some calendars — a published Exchange/Outlook feed, for one — hand out an `.
 - **Never use `priority=True` on `GTDApp.BINDINGS`** — breaks modals. `TestQuitIsNotPriority` guards this.
 - Use `@work()` for all async actions with `push_screen_wait`. Keep the parentheses: bare `@work` type-checks as `Unknown`. `@work(thread=True)` for blocking Notion calls.
 - **Never `await` a `@work()`-decorated method** — extract core logic into a plain `async def`.
+- An `exclusive=True` worker cancels every other worker in its group. Give it its own `group=`, or it kills whichever action is running on that tab (`_load_notes` ended "Triage All" after one item this way).
 - `check_action` must return explicit `True`/`False`, not `None`.
 - Always call `self.app.refresh_bindings()` after selection changes affecting `check_action`.
 - Use `remove_list_item(lv, item)` from `tui.py`, never bare `item.remove()`.
@@ -128,6 +129,7 @@ Steps are `storage.REVIEW_STEPS` — the TUI aliases it as `_GTD_REVIEW_STEPS`, 
 - **ruff** for lint/format — `uv run ruff check src/` must pass
 - **ty** — `uv run --extra api ty check`, every rule an error; fix the type, don't add an ignore. `bool(x)` on an `X | None` is deliberate: ty rejects the bare test
 - **pytest** — `uv run pytest`
+- **TUI tests** — drive the real app by its keys with `tests/tui_driver.py` (`open_tui` + `FakeNotion`), and assert what Notion holds afterwards
 - **coverage** — `uv run --extra api pytest --cov`; CI fails below `fail_under` in `pyproject.toml`
 - Python 3.12+, Textual >= 0.71, httpx, click, python-dateutil
 - Optional: Flask >= 3.1 (`uv pip install "gtd[api]"`)

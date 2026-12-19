@@ -1072,7 +1072,9 @@ class BaseEntryContent(Vertical):
         if entry.page_id not in self._notes:
             self._load_notes(entry.page_id)
 
-    @work(thread=True, exclusive=True)
+    # Its own group: `exclusive` cancels the rest of the group, and in the
+    # default one that is whichever action is still running on this tab.
+    @work(thread=True, exclusive=True, group='notes')
     def _load_notes(self, page_id: str) -> None:
         from gtd.notion.client import get_page_body
 
@@ -4358,8 +4360,8 @@ class GTDApp(App[None]):
     def _handle_exception(self, error: Exception) -> None:
         from textual.worker import WorkerFailed
 
-        if isinstance(error, WorkerFailed) and error.__cause__ is not None:
-            classified = _classify_network_error(error.__cause__)
+        if isinstance(error, WorkerFailed):
+            classified = _classify_network_error(error.error)
             if classified:
                 msg, severity = classified
                 self.notify(msg, severity=severity)

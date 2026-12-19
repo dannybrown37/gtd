@@ -24,6 +24,11 @@ import httpx
 import pytest
 
 
+@pytest.fixture
+def anyio_backend() -> str:
+    return 'asyncio'
+
+
 @pytest.fixture(autouse=True)
 def _fake_notion_db_id(monkeypatch: pytest.MonkeyPatch) -> None:
     """Provide a dummy DB ID so `get_projects_db_id` never `sys.exit`s."""
