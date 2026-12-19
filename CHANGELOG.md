@@ -1,3 +1,9 @@
+## v0.13.7 (2026-12-19)
+
+### Fix
+
+- stop Triage All ending early, and gate TUI-driven coverage at 85% (#24)
+
 ## v0.13.6 (2026-12-19)
 
 ### Fix

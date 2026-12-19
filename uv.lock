@@ -271,7 +271,7 @@ wheels = [
 
 [[package]]
 name = "gtd-tui"
-version = "0.13.6"
+version = "0.13.7"
 source = { editable = "." }
 dependencies = [
     { name = "click" },
