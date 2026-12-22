@@ -5,10 +5,13 @@ options array. A bug here silently drops categories or contexts from every
 existing item, so the assertions below focus on what survives the rebuild.
 """
 
+import json
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
+from gtd.notion import client, config
 from gtd.notion.client import (
     add_area,
     add_context,
@@ -440,3 +443,81 @@ class TestRenameContext:
 
         assert _patched_options(patch_mock, 'Context') == ['@home', '@office']
         update_page.assert_not_called()
+
+
+# --- the page requests every write ends in ---
+
+
+class TestPageRequests:
+    @pytest.fixture
+    def sent(self, monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
+        requests: list[httpx.Request] = []
+
+        def handle(_self: object, request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(200, json={'id': 'p1'})
+
+        monkeypatch.setattr(httpx.HTTPTransport, 'handle_request', handle)
+        return requests
+
+    @pytest.mark.parametrize(
+        ('call', 'method', 'body'),
+        [
+            (lambda: client.get_page('p1'), 'GET', None),
+            (
+                lambda: client.update_page('p1', {'Header': {}}),
+                'PATCH',
+                {'properties': {'Header': {}}},
+            ),
+            (
+                lambda: client.archive_page('p1'),
+                'PATCH',
+                {'in_trash': True},
+            ),
+        ],
+        ids=['get', 'update', 'archive'],
+    )
+    def test_reaches_the_page_with_the_token(self, sent, call, method, body):
+        assert call() == {'id': 'p1'}
+        [request] = sent
+        assert request.method == method
+        assert str(request.url) == f'{client.NOTION_API_URL}/pages/p1'
+        assert request.headers['Authorization'] == 'Bearer fake-test-token'
+        assert request.headers['Notion-Version'] == client.NOTION_VERSION
+        assert (json.loads(request.content or 'null')) == body
+
+
+@pytest.mark.parametrize(
+    ('lookup', 'variable'),
+    [
+        (client.get_token, 'NOTION_NOTES_TOKEN'),
+        (client.get_projects_db_id, 'NOTION_PROJECTS_DB_ID'),
+    ],
+)
+def test_missing_setup_exits_with_the_fix(
+    monkeypatch, tmp_path, capsys, lookup, variable
+):
+    monkeypatch.setattr(config, 'CONFIG_PATH', tmp_path / 'none.json')
+    assert lookup().startswith('fake-test-')
+    monkeypatch.delenv(variable)
+    with pytest.raises(SystemExit) as stopped:
+        lookup()
+    assert stopped.value.code == 1
+    assert variable in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ('keyword', 'prop'),
+    [
+        ('context', 'Context'),
+        ('list_category', 'List Category'),
+        ('area', 'Area'),
+    ],
+)
+def test_an_empty_string_clears_a_select(keyword, prop):
+    assert client.build_property_update(**{keyword: ''}) == {
+        prop: {'select': None}
+    }
+    assert client.build_property_update(**{keyword: 'X'}) == {
+        prop: {'select': {'name': 'X'}}
+    }
