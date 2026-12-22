@@ -2,6 +2,9 @@
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
+from gtd.notion import capture
 from gtd.notion.capture import _create_page, extract_agenda_context
 
 
@@ -99,3 +102,25 @@ class TestCreatePage:
         ):
             _create_page('@chris budget review')
         add_context_mock.assert_not_called()
+
+
+class TestCaptureItem:
+    @pytest.mark.parametrize(
+        ('header', 'typed', 'created', 'said'),
+        [
+            ('buy milk', None, ['buy milk'], '"buy milk" → Triage'),
+            (None, 'call Kim', ['call Kim'], '"call Kim" → Triage'),
+            ('ask @kim', None, ['ask @kim'], '→ Current Project'),
+            (None, '', [], 'Nothing to capture.'),
+        ],
+        ids=['argument', 'prompted', 'agenda', 'nothing-typed'],
+    )
+    def test_captures_and_says_where_it_went(
+        self, monkeypatch, capsys, *, header, typed, created, said
+    ):
+        pages: list[str] = []
+        monkeypatch.setattr(capture, '_create_page', pages.append)
+        monkeypatch.setattr(capture, 'prompt_input', lambda _label: typed)
+        capture.capture_item(header)
+        assert pages == created
+        assert said in capsys.readouterr().out

@@ -21,9 +21,13 @@ import pytest
 from gtd.gtd_tui import GTDApp
 from textual.widgets import TabPane, TabbedContent
 
+from tests.tui_driver import make_entry
+
 
 if TYPE_CHECKING:
     from types import ModuleType
+
+    from tests.tui_driver import FakeNotion
 
 _ROOT = Path(__file__).resolve().parent.parent
 _README = _ROOT / 'README.md'
@@ -148,3 +152,65 @@ def test_private_tabs_skipped_by_default(
 
     opted_in = capture.select_tabs(discovered, with_private=True)
     assert 'tab-calendar' in {tab_id for tab_id, _ in opted_in}
+
+
+# Screenshot name -> the fields that put an entry on that tab.
+_ON_TAB: dict[str, dict[str, str]] = {
+    'next-steps': {},
+    'inbox': {'status': 'Triage'},
+    'projects': {'context': 'Errand'},
+    'waiting-for': {'status': 'Waiting For'},
+    'incubation': {'follow_up_date': '2999-01-01'},
+    'recurring': {'status': 'Recurring'},
+    'someday': {'status': 'Someday/Maybe', 'area': 'Family'},
+    'lists': {'status': 'List', 'list_category': 'Books'},
+}
+
+
+@pytest.mark.parametrize(
+    ('argv', 'calendar'),
+    [([], False), (['--with-private'], True)],
+    ids=['default', 'with-private'],
+)
+def test_a_run_writes_one_svg_per_tab(
+    notion: FakeNotion,
+    tab_ids: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    capsys: pytest.CaptureFixture[str],
+    argv: list[str],
+    calendar: bool,
+) -> None:
+    """Only `--with-private` may write the user's real meetings to disk."""
+    for tab, fields in _ON_TAB.items():
+        notion.entries[tab] = make_entry(tab, header=f'only-{tab}', **fields)
+    out = tmp_path / 'docs' / 'screenshots'
+    monkeypatch.setattr(capture, '_OUT_DIR', out)
+    monkeypatch.setattr(sys, 'argv', ['capture_screenshots.py', *argv])
+
+    capture.main()
+
+    written = {path.stem for path in out.iterdir()}
+    everything = {slug for _, slug in capture.discover_tabs(tab_ids)}
+    assert written == everything - (set() if calendar else {'calendar'})
+    for tab in _ON_TAB:
+        assert f'only-{tab}' in (out / f'{tab}.svg').read_text(), tab
+    assert ('Skipped tab-calendar' in capsys.readouterr().out) is not calendar
+
+
+@pytest.mark.parametrize(
+    'missing', ['NOTION_NOTES_TOKEN', 'NOTION_PROJECTS_DB_ID']
+)
+def test_missing_credentials_stop_the_run(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    missing: str,
+) -> None:
+    monkeypatch.setattr(capture, '_OUT_DIR', tmp_path / 'screenshots')
+    monkeypatch.setattr(sys, 'argv', ['capture_screenshots.py'])
+    monkeypatch.delenv(missing)
+    with pytest.raises(SystemExit) as stopped:
+        capture.main()
+    assert stopped.value.code == 1
+    assert not (tmp_path / 'screenshots').exists()

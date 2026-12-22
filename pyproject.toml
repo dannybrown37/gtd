@@ -96,7 +96,9 @@ source = ["src/gtd", "scripts"]
 
 [tool.coverage.report]
 # CI floor: `pytest --cov` fails below this. Raise it as coverage grows.
-fail_under = 85
+fail_under = 96
+# With the default precision of 0, 95.5 rounds up to 96 and passes.
+precision = 2
 
 [tool.commitizen]
 name = "cz_conventional_commits"

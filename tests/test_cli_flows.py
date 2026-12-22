@@ -28,7 +28,11 @@ from gtd.notion.entries import (
     _entry_preview_text,
     _parse_date_input,
 )
-from gtd.notion.review import _review_get_clear, _review_get_current
+from gtd.notion.review import (
+    _review_get_clear,
+    _review_get_creative,
+    _review_get_current,
+)
 from gtd.notion.triage import _process_single_entry
 from gtd.notion.models import ProjectEntry
 from gtd.notion.schema import default_waiting_for_follow_up
@@ -439,6 +443,97 @@ class TestReview:
         review.brain_dump()
         assert len(captured) == 2
         assert 'Captured 2 new item(s)' in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        ('picks', 'confirmed'),
+        [
+            (['Drop (archive)'], False),
+            ([None], True),
+        ],
+        ids=['drop-declined', 'backed-out'],
+    )
+    def test_someday_left_alone(
+        self, script, monkeypatch, capsys, *, picks, confirmed
+    ):
+        monkeypatch.setattr(
+            review, 'entries_for_status', lambda _s: [_entry()]
+        )
+        monkeypatch.setattr(review, '_confirm_delete', lambda _e: confirmed)
+        s = script(review, picks=picks)
+        review.review_someday()
+        assert s.writes == []
+        assert '1 kept' in capsys.readouterr().out
+
+    def test_someday_update_edits_that_entry(self, script, monkeypatch):
+        entries = [_entry(page_id='a'), _entry(page_id='b')]
+        edited: list[ProjectEntry] = []
+        monkeypatch.setattr(review, 'entries_for_status', lambda _s: entries)
+        monkeypatch.setattr(review, 'update_entry_by_ref', edited.append)
+        script(review, picks=['Keep', 'Update'])
+        review.review_someday()
+        assert edited == [entries[1]]
+
+    def test_someday_with_nothing_in_it(self, script, monkeypatch, capsys):
+        monkeypatch.setattr(review, 'entries_for_status', lambda _s: [])
+        script(review)
+        review.review_someday()
+        assert 'No Someday/Maybe items' in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        ('confirmed', 'writes'), [(True, [('archive', 'd')]), (False, [])]
+    )
+    def test_get_current_updates_and_finishes_projects(
+        self, script, monkeypatch, capsys, confirmed, writes
+    ):
+        projects = [
+            _entry(page_id='u', header='No plan yet'),
+            _entry(page_id='d', next_step='x'),
+            _entry(page_id='never-reached', next_step='x'),
+        ]
+        by_status = {'Current Project': projects, 'Someday/Maybe': []}
+        edited: list[ProjectEntry] = []
+        monkeypatch.setattr(review, 'entries_for_status', by_status.get)
+        monkeypatch.setattr(review, '_edit_entry_fields', edited.append)
+        monkeypatch.setattr(review, '_confirm_delete', lambda _e: confirmed)
+        s = script(review, picks=['Update fields', 'Mark done', None])
+        _review_get_current()
+
+        assert edited == [projects[0]]
+        assert s.writes == writes
+        out = capsys.readouterr().out
+        assert '1 missing a next action: No plan yet' in out
+        assert '1 project(s) updated' in out
+
+    @pytest.mark.parametrize(
+        ('pick', 'reviewed'), [('Review now', 1), ('Skip for now', 0)]
+    )
+    def test_get_current_offers_the_someday_review(
+        self, script, monkeypatch, pick, reviewed
+    ):
+        someday = [_entry(header='Learn cello', context='Home')]
+        by_status = {'Current Project': [], 'Someday/Maybe': someday}
+        ran: list[bool] = []
+        monkeypatch.setattr(review, 'entries_for_status', by_status.get)
+        monkeypatch.setattr(review, 'review_someday', lambda: ran.append(True))
+        script(review, picks=[pick])
+        _review_get_current()
+        assert len(ran) == reviewed
+
+    @pytest.mark.parametrize('flow', [review.brain_dump, _review_get_creative])
+    @pytest.mark.parametrize(
+        ('picks', 'said'),
+        [
+            (['Capture an idea', None], 'Captured 1 new item(s)'),
+            ([None], 'No new items captured'),
+        ],
+    )
+    def test_capture_loops_report_what_was_added(
+        self, script, monkeypatch, capsys, *, flow, picks, said
+    ):
+        monkeypatch.setattr(review, 'capture_item', lambda: None)
+        script(review, picks=picks)
+        flow()
+        assert said in capsys.readouterr().out
 
     def test_weekly_review_runs_all_three_phases(self, script, monkeypatch):
         monkeypatch.setattr(review, 'inbox_entries', list)
