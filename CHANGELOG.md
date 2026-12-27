@@ -1,3 +1,9 @@
+## v0.14.0 (2026-12-27)
+
+### Feat
+
+- read and change GTD items in tarn over SSH
+
 ## v0.13.7 (2026-12-19)
 
 ### Fix
