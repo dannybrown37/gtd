@@ -96,7 +96,7 @@ def test_agenda_items_never_reach_the_delete_branch(
     from gtd.notion import client
 
     archived = delete_flow('y')
-    monkeypatch.setattr(triage, 'update_page', lambda *_a, **_kw: None)
+    monkeypatch.setattr(client, 'update_page', lambda *_a, **_kw: None)
     monkeypatch.setattr(client, 'add_context', lambda _name: None)
     monkeypatch.setattr(triage, 'prompt_input', lambda _label: None)
     _process_single_entry(_entry('@Sam: raise the budget'))

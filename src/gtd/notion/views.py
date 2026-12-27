@@ -35,6 +35,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
+from gtd.backend import rules, switched
 from gtd.notion.client import query_database
 from gtd.notion.models import ProjectEntry
 from gtd.notion.schema import WAITING_FOR_STATUS, is_agenda_entry
@@ -43,13 +44,16 @@ from gtd.notion.schema import WAITING_FOR_STATUS, is_agenda_entry
 __all__ = [
     'drop_triaged_agenda_items',
     'entries_for_status',
+    'fetch_entries',
     'in_status_view',
     'inbox_entries',
     'inbox_filter',
     'is_actionable',
     'is_deferred',
     'is_due_today',
+    'is_snoozed',
     'needs_follow_up_date',
+    'needs_triage',
     'next_steps_entries',
     'searchable_entries',
     'status_filter',
@@ -60,6 +64,32 @@ NEXT_STEP_STATUSES = ['Current Project', 'Recurring']
 
 def _today_str() -> str:
     return datetime.now().strftime('%Y-%m-%d')
+
+
+def _now_str() -> str:
+    return datetime.now().strftime('%Y-%m-%dT%H:%M')
+
+
+@switched('store')
+def fetch_entries(
+    filter_obj: dict[str, Any] | None = None,
+) -> list[ProjectEntry]:
+    """Entries to choose from. Only the predicates decide what a view shows.
+
+    Tarn has no filter language and hands back every open item, so a caller
+    must always apply its predicate too.
+    """
+    pages = query_database(filter_obj=filter_obj)
+    return [ProjectEntry.from_page(p) for p in pages]
+
+
+def is_snoozed(entry: ProjectEntry, now: str | None = None) -> bool:
+    """Hidden until later today. Tarn only: Notion snoozes by whole days."""
+    until = entry.snooze_until
+    if not bool(until):
+        return False
+    now = now or _now_str()
+    return until[:10] == now[:10] and now < until
 
 
 # region Next Steps
@@ -129,17 +159,41 @@ def _waiting_for_due_clause(today: str) -> dict[str, Any]:
     }
 
 
-def is_due_today(entry: ProjectEntry, today: str) -> bool:
+def _is_done_since_due(entry: ProjectEntry) -> bool:
+    """A recurring item whose old due date its last completion covers."""
+    # Imported here: `log` reaches back to this module through `entries`.
+    from gtd.notion.log import _is_recurring
+
+    return bool(
+        entry.last_done
+        and entry.due_date
+        and entry.due_date <= entry.last_done
+        and _is_recurring(entry)
+    )
+
+
+def is_due_today(
+    entry: ProjectEntry, today: str, now: str | None = None
+) -> bool:
     """Should this entry surface today, given its tickler and its deadline?
 
     The Python twin of `_today_filter`'s date clause. Keeping the rule
     expressed once in a pure function is what makes it testable without a
     Notion double, and what lets `next_steps_entries` stay correct even if
     the server-side filter is ever loosened.
+
+    A "later today" snooze beats a due date: it ends the same day, so nothing
+    is missed.
     """
+    if is_snoozed(entry, now):
+        return False
     if entry.status == WAITING_FOR_STATUS:
         return bool(entry.follow_up_date and entry.follow_up_date <= today)
-    if bool(entry.due_date) and entry.due_date <= today:
+    if (
+        bool(entry.due_date)
+        and entry.due_date <= today
+        and not _is_done_since_due(entry)
+    ):
         return True
     return not bool(entry.follow_up_date) or entry.follow_up_date <= today
 
@@ -161,9 +215,13 @@ def is_actionable(entry: ProjectEntry) -> bool:
 def next_steps_entries(today: str | None = None) -> list[ProjectEntry]:
     """Everything actionable today: the Next Steps tab and `/next-steps`."""
     today = today or _today_str()
-    pages = query_database(filter_obj=_today_filter(today))
-    entries = [ProjectEntry.from_page(p) for p in pages]
-    return [e for e in entries if is_due_today(e, today) and is_actionable(e)]
+    entries = fetch_entries(_today_filter(today))
+    statuses = {*NEXT_STEP_STATUSES, WAITING_FOR_STATUS}
+    return [
+        e
+        for e in entries
+        if e.status in statuses and is_due_today(e, today) and is_actionable(e)
+    ]
 
 
 # endregion Next Steps
@@ -244,6 +302,26 @@ def needs_follow_up_date(entry: ProjectEntry) -> bool:
     )
 
 
+def needs_triage(entry: ProjectEntry) -> bool:
+    """The Python twin of `inbox_filter`.
+
+    Tarn asks less: only an active item needs a context and a step, and a
+    success condition never holds one back (`Rules.quick_triage`).
+    """
+    status = entry.status
+    if status in {'', 'Triage'} or needs_follow_up_date(entry):
+        return True
+    if status == 'List':
+        return not entry.list_category
+    if status == 'Someday/Maybe':
+        return False
+    lacks_action = not entry.context or not entry.next_step
+    if rules().quick_triage:
+        active = status in {'Current Project', WAITING_FOR_STATUS}
+        return active and lacks_action
+    return lacks_action or not entry.success_condition
+
+
 def drop_triaged_agenda_items(
     entries: list[ProjectEntry],
 ) -> list[ProjectEntry]:
@@ -265,9 +343,8 @@ def drop_triaged_agenda_items(
 
 def inbox_entries() -> list[ProjectEntry]:
     """Items needing triage: no/Triage status, or missing fields."""
-    pages = query_database(filter_obj=inbox_filter())
     return drop_triaged_agenda_items(
-        [ProjectEntry.from_page(p) for p in pages]
+        [e for e in fetch_entries(inbox_filter()) if needs_triage(e)]
     )
 
 
@@ -331,13 +408,17 @@ def status_filter(
     return {'and': clauses}
 
 
-def is_deferred(entry: ProjectEntry, today: str) -> bool:
+def is_deferred(
+    entry: ProjectEntry, today: str, now: str | None = None
+) -> bool:
     """Snoozed into the future -- the Incubation view.
 
     An *unset* Follow-Up Date is not deferred: most entries never get one,
     and they are all actionable now.
     """
-    return bool(entry.follow_up_date and entry.follow_up_date > today)
+    return bool(
+        entry.follow_up_date and entry.follow_up_date > today
+    ) or is_snoozed(entry, now)
 
 
 def in_status_view(
@@ -378,8 +459,8 @@ def entries_for_status(
     `'due'` (actionable now); anything else is ignored.
     """
     today = today or _today_str()
-    pages = query_database(
-        filter_obj=status_filter(
+    entries = fetch_entries(
+        status_filter(
             status,
             context=context,
             list_category=list_category,
@@ -387,7 +468,6 @@ def entries_for_status(
             today=today,
         ),
     )
-    entries = [ProjectEntry.from_page(p) for p in pages]
     return [
         e
         for e in entries
@@ -416,15 +496,15 @@ def searchable_entries() -> list[ProjectEntry]:
         'Recurring',
         'Someday/Maybe',
     ]
-    pages = query_database(
-        filter_obj={
+    entries = fetch_entries(
+        {
             'or': [
                 *_status_clause(statuses)['or'],
                 {'property': 'Status', 'select': {'is_empty': True}},
             ],
         },
     )
-    return [ProjectEntry.from_page(p) for p in pages]
+    return [e for e in entries if e.status in {'', *statuses}]
 
 
 # endregion By status

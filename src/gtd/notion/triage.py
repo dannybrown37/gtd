@@ -1,16 +1,18 @@
 """Interactive triage flow for processing inbox items."""
 
+from gtd.backend import rules
 from gtd.notion.client import (
     archive_page,
-    build_property_update,
     get_list_categories,
     get_page_body,
     get_select_options,
-    update_page,
+    triage_entry,
 )
 from gtd.notion.entries import (
+    ADD_NEW,
     _entry_preview_text,
     _parse_date_input,
+    _pick_option,
     select_entry,
 )
 from gtd.notion.models import ProjectEntry
@@ -67,14 +69,10 @@ def _process_single_entry(entry: ProjectEntry) -> bool:  # noqa: C901, PLR0911, 
 
         area = entry.area or None
         if not bool(area):
-            area = fzf_on_a_list(
-                sorted(get_areas()),
-                prompt=f'"{entry.header}" → Area',
+            area = _pick_option(
+                sorted(get_areas()), f'"{entry.header}" → Area'
             )
-        update_page(
-            entry.page_id,
-            build_property_update(status=status, area=area or None),
-        )
+        triage_entry(entry, status=status, area=area or None)
         print(f'  ✓ "{entry.header}" → {status} [{area or "no area"}]')
         return True
 
@@ -83,9 +81,9 @@ def _process_single_entry(entry: ProjectEntry) -> bool:  # noqa: C901, PLR0911, 
     if status != 'List' and bool(agenda_person):
         # The header already named the person -- don't ask again. Creating
         # the select option is idempotent, so a known person is a no-op.
-        from gtd.notion.client import add_context
+        from gtd.notion.client import ensure_context
 
-        add_context(agenda_person)
+        ensure_context(agenda_person)
         context = agenda_person
     elif status != 'List':
         from gtd.notion.client import (
@@ -93,16 +91,24 @@ def _process_single_entry(entry: ProjectEntry) -> bool:  # noqa: C901, PLR0911, 
             remove_context,
         )
 
+        stored = rules().options_editable
         contexts = sorted(get_select_options('Context'))
         while True:
             context = fzf_on_a_list(
-                [*contexts, '[+ Add new]', '[- Remove]'],
+                [
+                    *contexts,
+                    ADD_NEW,
+                    *(['[- Remove]'] if stored else []),
+                ],
                 prompt=f'"{entry.header}" → Context',
             )
             if not bool(context):
                 return False
-            if context == '[+ Add new]':
+            if context == ADD_NEW:
                 new_ctx = prompt_input('New context name: ')
+                if bool(new_ctx) and not stored:
+                    context = new_ctx
+                    break
                 if bool(new_ctx):
                     add_context(new_ctx)
                     contexts = sorted(get_select_options('Context'))
@@ -125,9 +131,8 @@ def _process_single_entry(entry: ProjectEntry) -> bool:  # noqa: C901, PLR0911, 
         list_category = entry.list_category or None
         if not bool(list_category):
             categories = get_list_categories()
-            list_category = fzf_on_a_list(
-                categories,
-                prompt=f'"{entry.header}" → List Category',
+            list_category = _pick_option(
+                categories, f'"{entry.header}" → List Category'
             )
             if not bool(list_category):
                 return False
@@ -180,7 +185,8 @@ def _process_single_entry(entry: ProjectEntry) -> bool:  # noqa: C901, PLR0911, 
         print(f'  Follow-up date defaulted to {follow_up_iso}.')
 
     # Build and send update
-    props = build_property_update(
+    triage_entry(
+        entry,
         status=status,
         context=context,
         list_category=list_category,
@@ -189,7 +195,6 @@ def _process_single_entry(entry: ProjectEntry) -> bool:  # noqa: C901, PLR0911, 
         due_date=due_iso,
         follow_up_date=follow_up_iso,
     )
-    update_page(entry.page_id, props)
     print(f'  ✓ "{entry.header}" → {status} [{context}]')
     return True
 

@@ -73,6 +73,21 @@ async def test_only_a_picker_that_allows_it_creates_an_option(
     assert await _select(*keys, allow_new=allow_new) == answers
 
 
+@pytest.mark.parametrize(
+    ('keys', 'answers'),
+    [
+        (['tab', 'a', 'p', 'p', 'enter'], ['Apple']),
+        (['tab', 'a', 'p', 'p', 'down', 'enter'], ['app']),
+        # A whole name is that option, not a new one.
+        (['tab', *'apple', 'down', 'enter'], ['Apple']),
+    ],
+)
+async def test_a_new_name_can_be_part_of_an_old_one(
+    keys: list[str], answers: list[str]
+) -> None:
+    assert await _select(*keys, allow_new=True) == answers
+
+
 async def test_the_create_hint_goes_when_something_matches() -> None:
     app: App[None] = App()
     async with app.run_test() as pilot:

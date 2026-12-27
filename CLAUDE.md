@@ -1,6 +1,6 @@
 # GTD
 
-A personal productivity CLI implementing David Allen's GTD method, backed by Notion. Entry point: `gtd` (runs the TUI by default).
+A personal productivity CLI implementing David Allen's GTD method, backed by Notion (default) or tarn over SSH. Entry point: `gtd` (runs the TUI by default).
 
 **Install**: `uv tool install -e .` — must be re-run after every code change.
 
@@ -15,11 +15,19 @@ src/gtd/
 ├── tui.py          # Shared widgets: modals, DetailPane, VimListView
 ├── api.py          # Flask HTTP API + serves webapp/ as a PWA
 ├── gcal.py         # Google Calendar, read-only, via the `gfunk` CLI
+├── backend.py      # Which backend is in use, and THE switch between them
 ├── ics.py          # Subscribed iCalendar feeds (work Outlook, etc.)
 ├── storage.py      # Local JSON I/O (~/.local/share/gtd/)
 ├── ui.py           # fzf helpers
 ├── untyped.py      # Narrows values read from JSON
 ├── webapp/         # Static PWA frontend (index.html, app.js, styles.css)
+├── tarn/           # The tarn twins of the Notion functions (see below)
+│   ├── link.py     # The SSH link: one per run, unix socket only
+│   ├── keeper.py   # Child process that ends ssh however gtd ends
+│   ├── api.py      # EVERY call to tarn, from a fixed list
+│   ├── store.py    # Items and notes
+│   ├── preview.py  # fzf preview, over a socket: nothing on disk
+│   └── review.py   # Weekly review state
 └── notion/
     ├── client.py   # Notion REST API client (httpx)
     ├── commands.py # GTD command implementations
@@ -47,6 +55,18 @@ src/gtd/
 | `inbox_entries()` | Inbox tab, `GET /inbox`, weekly review step 1 |
 | `entries_for_status(...)` | every other tab, `GET /entries`, `GET /list/<cat>` |
 | `searchable_entries()` | command-palette search corpus |
+
+### Two backends, one switch
+
+`@switched(module, name)` in `backend.py` is the only place that picks Notion or tarn. It wraps the Notion function and runs its twin in `gtd.tarn.<module>` when tarn is set. `tests/test_backend.py` checks that each twin exists with the same signature.
+
+- **Never write `if tarn` in a caller.** A new data function gets `@switched` and a twin. A difference in *rules* is a field on `backend.Rules`.
+- **Every call to tarn goes through `tarn/api.py`.** Its API also reaches mail, bank and health data. `ROUTES` is an allow-list of method, path and fields; note paths must be in `GTD/`. Keep it short.
+- In tarn mode nothing may contact Notion: `get_token` refuses. The HTTP API is Notion only and refuses to start.
+- `views.py` still defines every view. Tarn sends all open items, and the Python predicates there filter them. Where the rules differ, tarn's win in tarn mode.
+- `page_id` is the note's path. `replace_page_body(was=...)` needs the text as it was read, so a change made in tarn is never overwritten.
+- Never put a reply body, item text or SSH's output in an error or a log. Never put a real host in the repo: write `my-server`. `tests/test_private_addresses.py` scans for private addresses.
+- `tests/conftest.py` blocks real `ssh`. Use the `tarn` fixture (`tests/fake_tarn.py`), and assert what it holds.
 
 ### Webapp parity
 
@@ -110,9 +130,11 @@ Some calendars — a published Exchange/Outlook feed, for one — hand out an `.
 
 ### Weekly Review
 
-Steps are `storage.REVIEW_STEPS` — the TUI aliases it as `_GTD_REVIEW_STEPS`, and `api.py` serves the same list. The webapp must not hardcode step labels (`tests/test_webapp_review.py` asserts this).
+Steps are `storage.REVIEW_STEPS` — the TUI reads them through `storage.review_steps()` (tarn has its own eight), and `api.py` serves the same list. The webapp must not hardcode step labels (`tests/test_webapp_review.py` asserts this).
 
 ## Data Stores
+
+In Notion mode. In tarn mode everything here but the config lives in tarn.
 
 | Data | Store |
 |------|-------|

@@ -55,6 +55,9 @@ class ProjectEntry:
     list_category: str = ''
     updated_date: str = ''
     area: str = ''
+    # Tarn only: hidden until this local minute, and last done on this day.
+    snooze_until: str | None = None
+    last_done: str | None = None
 
     @classmethod
     def from_page(

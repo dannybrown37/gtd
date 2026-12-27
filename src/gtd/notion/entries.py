@@ -1,10 +1,10 @@
 """Entry listing, selection, and field editing."""
 
+import contextlib
 import json as json_mod
-import os
-import subprocess
 import sys
 import tempfile
+from collections.abc import Generator
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -20,19 +20,23 @@ __all__ = [
     'update_entry_by_ref',
 ]
 
+from gtd.backend import rules, switched
+from gtd.clipboard import copy_text
 from gtd.notion.client import (
     build_property_update,
     get_page_body,
     get_select_options,
-    query_database,
     replace_page_body,
     update_page,
 )
 from gtd.notion.display import format_entry_list
 from gtd.notion.models import ProjectEntry
 from gtd.notion.schema import STATUSES
-from gtd.ui import fzf_on_a_list, prompt_input
+from gtd.notion.views import fetch_entries
+from gtd.ui import edit_text, fzf_on_a_list, prompt_input
 
+
+ADD_NEW = '[+ Add new]'
 
 _RELATIVE_DAYS = {
     'today': 0,
@@ -80,19 +84,12 @@ def _entry_preview_text(
     return '\n'.join(lines)
 
 
-def select_entry(
-    entries: list[ProjectEntry],
-    *,
-    prompt: str = 'Select',
-    include_body: bool = True,
-) -> ProjectEntry | None:
-    """Show an fzf picker with preview for a list of entries."""
-    if not entries:
-        return None
-
-    entry_map = {e.header.strip(): e for e in entries}
-    headers = list(entry_map.keys())
-
+@switched('store')
+@contextlib.contextmanager
+def entry_preview(
+    entries: list[ProjectEntry], *, include_body: bool
+) -> Generator[str]:
+    """An fzf preview command that shows the highlighted entry."""
     preview_data = {
         e.header.strip(): {
             'props': _entry_preview_text(e),
@@ -161,36 +158,60 @@ def select_entry(
         )
 
     try:
-        python = sys.executable
-        selection = fzf_on_a_list(
-            headers,
-            prompt=prompt,
-            preview=f'{python} {script_path} {{}}',
-        )
+        yield f'{sys.executable} {script_path} {{}}'
     finally:
         Path(data_path).unlink(missing_ok=True)
         Path(script_path).unlink(missing_ok=True)
+
+
+def select_entry(
+    entries: list[ProjectEntry],
+    *,
+    prompt: str = 'Select',
+    include_body: bool = True,
+) -> ProjectEntry | None:
+    """Show an fzf picker with preview for a list of entries."""
+    if not entries:
+        return None
+
+    entry_map = {e.header.strip(): e for e in entries}
+    headers = list(entry_map.keys())
+
+    with entry_preview(entries, include_body=include_body) as preview:
+        selection = fzf_on_a_list(headers, prompt=prompt, preview=preview)
 
     if not bool(selection):
         return None
     return entry_map[selection]
 
 
+def _pick_option(options: list[str], prompt: str) -> str | None:
+    """Pick a context, area or category, or type a new one.
+
+    Where the options are a stored list, new ones are added to it elsewhere.
+    """
+    if rules().options_editable:
+        return fzf_on_a_list(options, prompt=prompt)
+    picked = fzf_on_a_list([*options, ADD_NEW], prompt=prompt)
+    if picked == ADD_NEW:
+        return prompt_input('New name: ') or None
+    return picked
+
+
 def _edit_notes(entry: ProjectEntry) -> None:
     """Open the editor to edit a page's notes."""
     body = get_page_body(entry.page_id)
-    editor = os.environ.get('EDITOR', 'nvim')
-    fd, tmp_path = tempfile.mkstemp(suffix='.md')
-    with open(fd, 'w') as f:  # noqa: PTH123
-        f.write(body)
-    subprocess.run(  # noqa: S603
-        [editor, tmp_path],
-        check=False,
-    )
-    new_body = Path(tmp_path).read_text()
-    Path(tmp_path).unlink(missing_ok=True)
+    new_body = edit_text(body)
     if new_body != body:
-        replace_page_body(entry.page_id, new_body)
+        try:
+            replace_page_body(entry.page_id, new_body, was=body)
+        except Exception:
+            # The editor's file is gone, so this is the last copy.
+            if copy_text(new_body):
+                print('  Notes not saved. Your text is on the clipboard.')
+            else:
+                print(f'  Notes not saved. Your text:\n\n{new_body}\n')
+            raise
         print(f'  ✓ Notes updated for "{entry.header.strip()}"')
     else:
         print('  (no changes)')
@@ -227,10 +248,7 @@ def _collect_field_updates(  # noqa: C901, PLR0912
 
     if 'Context' in fields:
         contexts = get_select_options('Context')
-        ctx = fzf_on_a_list(
-            contexts,
-            prompt=f'"{entry.header}" → Context',
-        )
+        ctx = _pick_option(contexts, f'"{entry.header}" → Context')
         if bool(ctx):
             kwargs['context'] = ctx
 
@@ -329,15 +347,15 @@ def update_entry() -> None:
         print('No statuses configured.')
         return
 
-    pages = query_database(
-        filter_obj={
+    found = fetch_entries(
+        {
             'or': [
                 {'property': 'Status', 'select': {'equals': s}}
                 for s in active_statuses
             ],
         },
     )
-    entries = [ProjectEntry.from_page(p) for p in pages]
+    entries = [e for e in found if e.status in active_statuses]
 
     if not entries:
         print('No projects to update.')
@@ -384,8 +402,12 @@ def list_entries(
     elif len(filter_conditions) > 1:
         filter_obj = {'and': filter_conditions}
 
-    pages = query_database(filter_obj=filter_obj)
-    entries = [ProjectEntry.from_page(p) for p in pages]
+    entries = [
+        e
+        for e in fetch_entries(filter_obj)
+        if (not bool(status) or e.status == status)
+        and (not bool(context) or e.context == context)
+    ]
 
     if not bool(status):
         for s in STATUSES:

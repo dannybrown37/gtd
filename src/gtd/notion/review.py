@@ -2,10 +2,12 @@
 
 __all__ = ['brain_dump', 'review_someday', 'weekly_review']
 
+from gtd.backend import rules
 from gtd.notion.capture import capture_item
 from gtd.notion.client import (
     archive_page,
     build_property_update,
+    complete_page,
     get_page_body,
     update_page,
 )
@@ -15,6 +17,7 @@ from gtd.notion.entries import (
     update_entry_by_ref,
 )
 from gtd.notion.log import _confirm_delete
+from gtd.notion.models import ProjectEntry
 from gtd.notion.triage import process_triage
 from gtd.notion.views import entries_for_status, inbox_entries
 from gtd.ui import fzf_on_a_list, pause
@@ -132,18 +135,13 @@ def _review_get_clear() -> None:
         print('  ✓ Inbox zero! 🎉\n')
 
 
-def _review_get_current() -> None:  # noqa: C901, PLR0912, PLR0915
-    """Phase 2: Get Current — review active projects and Someday/Maybe."""
-    print('─── Phase 2: Get Current ───')
-    print('  Goal: Review every active project. Is the next action right?\n')
-
-    current_entries = entries_for_status('Current Project')
-
+def _review_projects(noun: str, current_entries: list[ProjectEntry]) -> None:
+    """Walk through projects one by one."""
     if not current_entries:
-        print('  No current projects.\n')
+        print(f'  No {noun}s.\n')
     else:
         missing_next = [e for e in current_entries if not e.next_step]
-        print(f'  {len(current_entries)} current project(s)')
+        print(f'  {len(current_entries)} {noun}(s)')
         if missing_next:
             print(
                 f'  ⚠ {len(missing_next)} missing a next action: '
@@ -175,10 +173,11 @@ def _review_get_current() -> None:  # noqa: C901, PLR0912, PLR0915
                     _edit_entry_fields(entry)
                     updated += 1
                 case 'Mark done':
-                    if _confirm_delete(entry):
-                        archive_page(entry.page_id)
+                    if _confirm_delete(entry, rules().done_question):
+                        complete_page(entry.page_id)
                         print(
-                            f'  ✓ "{entry.header.strip()}" → deleted',
+                            f'  ✓ "{entry.header.strip()}"'
+                            f' → {rules().done_result}',
                         )
                     else:
                         print('  Cancelled.')
@@ -193,6 +192,22 @@ def _review_get_current() -> None:  # noqa: C901, PLR0912, PLR0915
 
         if updated:
             print(f'  {updated} project(s) updated\n')
+
+
+def _review_get_current() -> None:
+    """Phase 2: Get Current — review active projects and Someday/Maybe."""
+    print('─── Phase 2: Get Current ───')
+    print('  Goal: Review every active project. Is the next action right?\n')
+
+    if rules().review_splits_projects:
+        live = entries_for_status('Current Project', follow_up='due')
+        _review_projects('current project', live)
+        later = entries_for_status('Current Project', follow_up='future')
+        _review_projects('incubating project', later)
+    else:
+        _review_projects(
+            'current project', entries_for_status('Current Project')
+        )
 
     # Someday/Maybe review
     someday_entries = entries_for_status('Someday/Maybe')

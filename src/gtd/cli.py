@@ -1,10 +1,12 @@
 """GTD CLI — David Allen's Getting Things Done powered by Notion."""
 
+import os
 import shutil
 import sys
 
 import click
 
+from gtd.backend import BACKENDS
 from gtd.ui import CancelAction
 
 
@@ -192,8 +194,10 @@ def areas(ctx: click.Context) -> None:
 @click.argument('name')
 def areas_add(name: str) -> None:
     """Add a new Area of Focus."""
+    from gtd.backend import require_editable_options
     from gtd.notion.client import add_area, get_areas
 
+    require_editable_options()
     if any(a.lower() == name.lower() for a in get_areas()):
         click.echo(f'Area "{name}" already exists.')
         return
@@ -205,8 +209,10 @@ def areas_add(name: str) -> None:
 @click.argument('name')
 def areas_remove(name: str) -> None:
     """Remove an Area of Focus."""
+    from gtd.backend import require_editable_options
     from gtd.notion.client import get_areas, remove_area
 
+    require_editable_options()
     match = next((a for a in get_areas() if a.lower() == name.lower()), None)
     if match is None:
         click.echo(f'Area "{name}" not found.')
@@ -234,8 +240,10 @@ def contexts(ctx: click.Context) -> None:
 @click.argument('name')
 def contexts_add(name: str) -> None:
     """Add a new context."""
+    from gtd.backend import require_editable_options
     from gtd.notion.client import add_context, get_contexts
 
+    require_editable_options()
     if name in get_contexts():
         click.echo(f'Context "{name}" already exists.')
         return
@@ -247,11 +255,13 @@ def contexts_add(name: str) -> None:
 @click.argument('name')
 def contexts_remove(name: str) -> None:
     """Remove a context."""
+    from gtd.backend import require_editable_options
     from gtd.notion.client import (
         get_contexts,
         remove_context,
     )
 
+    require_editable_options()
     if name not in get_contexts():
         click.echo(f'Context "{name}" not found.')
         return
@@ -264,12 +274,14 @@ def contexts_remove(name: str) -> None:
 @click.argument('new_name')
 def contexts_rename(old_name: str, new_name: str) -> None:
     """Rename a context and update all items with that context."""
+    from gtd.backend import require_editable_options
     from gtd.notion.client import (
         get_contexts,
         query_database,
         rename_context,
     )
 
+    require_editable_options()
     if old_name not in get_contexts():
         click.echo(f'Context "{old_name}" not found.')
         return
@@ -453,6 +465,63 @@ def config_notes_editor(mode: str) -> None:
     click.echo(f'notes_editor → {mode}')
 
 
+@config.command('backend')
+@click.argument('name', required=False, type=click.Choice(BACKENDS))
+@click.option(
+    '--host',
+    help='SSH host or alias of the machine that runs tarn, e.g. my-server.',
+)
+@click.pass_context
+def config_backend(
+    ctx: click.Context, name: str | None, host: str | None
+) -> None:
+    """Choose where your data lives: notion (default) or tarn over SSH.
+
+    Setting tarn tests the connection first, and saves only if it works.
+
+    \b
+    Examples:
+        gtd config backend tarn --host my-server
+        gtd config backend notion
+    """
+    from gtd import backend
+    from gtd.notion.config import save_config
+
+    if name is None:
+        click.echo(f'{ctx.get_help()}\n')
+        click.echo(f'Now: {backend.current()}')
+        return
+    cfg = backend.stored_settings()
+    cfg['backend'] = name
+    asked = False
+    if name == backend.TARN:
+        from gtd.tarn.link import checked_host, link
+        from gtd.tarn.store import fetch_entries
+
+        host = host or backend.stored_tarn_host()
+        if host is None:
+            asked = True
+            host = _ask_for_host()
+        link.host = checked_host(host)
+        count = len(fetch_entries())
+        cfg['tarn_host'] = host
+        click.echo(f'✓ Connected to tarn: {count} open items')
+    save_config(cfg)
+    click.echo(f'backend → {name}')
+    if asked:
+        click.echo(f'Run again with: gtd config backend {name} --host {host}')
+    for env in (backend.BACKEND_ENV, backend.TARN_HOST_ENV):
+        if os.environ.get(env, ''):
+            click.echo(f'Note: {env} is set, and it wins over the file.')
+
+
+def _ask_for_host() -> str:
+    if not sys.stdin.isatty():
+        msg = 'Not at a terminal, so pass --host my-server.'
+        raise click.UsageError(msg)
+    return click.prompt('SSH host that runs tarn', type=str).strip()
+
+
 @cli.command()
 @click.pass_context
 def fzf(ctx: click.Context) -> None:
@@ -474,6 +543,9 @@ def tui() -> None:
 @click.option('--reload', is_flag=True, help='Auto-reload (dev only)')
 def api(host: str, port: int, reload: bool) -> None:
     """Start the GTD HTTP API server (requires: gtd-tui[api])."""
+    from gtd.backend import refuse_tarn
+
+    refuse_tarn('The gtd API and web app')
     try:
         from gtd.api import app
     except ImportError:

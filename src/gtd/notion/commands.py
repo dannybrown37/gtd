@@ -2,9 +2,11 @@
 
 from typing import Any
 
+from gtd.backend import rules
 from gtd.notion.client import (
-    archive_page,
     build_property_update,
+    complete_page,
+    snooze_entry,
     update_page,
 )
 from gtd.notion.entries import (
@@ -36,12 +38,12 @@ def mark_done() -> None:
     if not entry:
         return
 
-    if not _confirm_delete(entry):
+    if not _confirm_delete(entry, rules().done_question):
         print('  Cancelled.')
         return
 
-    archive_page(entry.page_id)
-    print(f'✓ "{entry.header}" → deleted')
+    complete_page(entry.page_id)
+    print(f'✓ "{entry.header}" → {rules().done_result}')
 
 
 def defer_entry() -> None:
@@ -66,8 +68,7 @@ def defer_entry() -> None:
     if not bool(date_str):
         return
 
-    props = build_property_update(follow_up_date=date_str)
-    update_page(entry.page_id, props)
+    snooze_entry(entry, date_str)
     print(f'✓ "{entry.header}" deferred until {date_str}')
 
 

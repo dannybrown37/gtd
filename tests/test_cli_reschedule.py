@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
+from gtd.notion import client
 from gtd.notion import log as log_module
 from gtd.notion.log import reschedule_only
 from gtd.notion.models import ProjectEntry
@@ -88,7 +89,7 @@ class TestRescheduleOnly:
         entry = _entry('Daily: Meditate')
         with (
             patch.object(log_module, 'prompt_input', return_value=answer) as p,
-            patch.object(log_module, 'update_page') as update,
+            patch.object(client, 'update_page') as update,
         ):
             assert reschedule_only(entry) == _in_days(1)
 
@@ -104,7 +105,7 @@ class TestRescheduleOnly:
             patch.object(
                 log_module, 'prompt_input', side_effect=['n', 'tomorrow']
             ),
-            patch.object(log_module, 'update_page') as update,
+            patch.object(client, 'update_page') as update,
         ):
             assert reschedule_only(entry) == _in_days(1)
 
@@ -116,7 +117,7 @@ class TestRescheduleOnly:
             patch.object(
                 log_module, 'prompt_input', return_value='tomorrow'
             ) as p,
-            patch.object(log_module, 'update_page'),
+            patch.object(client, 'update_page'),
         ):
             assert reschedule_only(entry) == _in_days(1)
 
@@ -130,7 +131,7 @@ class TestRescheduleOnly:
         entry = _entry('Call the dentist')
         with (
             patch.object(log_module, 'prompt_input', return_value=reply),
-            patch.object(log_module, 'update_page') as update,
+            patch.object(client, 'update_page') as update,
         ):
             assert reschedule_only(entry) is None
 
@@ -142,7 +143,7 @@ class TestRescheduleOnly:
             patch.object(
                 log_module, 'prompt_input', return_value='not a date at all'
             ),
-            patch.object(log_module, 'update_page') as update,
+            patch.object(client, 'update_page') as update,
         ):
             assert reschedule_only(entry) is None
 
@@ -152,7 +153,7 @@ class TestRescheduleOnly:
         entry = _entry('Daily: Meditate')
         with (
             patch.object(log_module, 'prompt_input', side_effect=['n', '']),
-            patch.object(log_module, 'update_page') as update,
+            patch.object(client, 'update_page') as update,
         ):
             assert reschedule_only(entry) is None
 

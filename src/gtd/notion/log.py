@@ -4,10 +4,8 @@ __all__ = ['reschedule_only']
 
 from datetime import datetime, timedelta
 
-from gtd.notion.client import (
-    build_property_update,
-    update_page,
-)
+from gtd.backend import rules
+from gtd.notion.client import reschedule_page
 from gtd.notion.entries import _parse_date_input
 from gtd.notion.models import ProjectEntry
 from gtd.ui import prompt_input
@@ -26,7 +24,8 @@ _AFFIRMATIVE = {'', 'y', 'yes'}
 def _infer_reschedule_days(header: str) -> int | None:
     """Infer reschedule interval from header prefix like 'Daily:' etc."""
     lowered = header.lower().strip()
-    for cadence, days in _CADENCE_DAYS.items():
+    cadences = {**_CADENCE_DAYS, **rules().extra_cadences}
+    for cadence, days in cadences.items():
         if lowered.startswith(f'{cadence}:'):
             return days
     return None
@@ -40,16 +39,16 @@ def _is_recurring(entry: ProjectEntry) -> bool:
     )
 
 
-def _confirm_delete(entry: ProjectEntry) -> bool:
+def _confirm_delete(entry: ProjectEntry, verb: str = 'Delete') -> bool:
     """Prompt for delete confirmation. Stricter for recurring items."""
     name = entry.header.strip()
     if _is_recurring(entry):
         print(f'  ⚠ "{name}" is a recurring item!')
         confirm = prompt_input(
-            '  Type YES to permanently delete: ',
+            f'  Type YES to permanently {verb.lower()}: ',
         )
         return confirm == 'YES'
-    confirm = prompt_input(f'  Delete "{name}"? (y/N): ')
+    confirm = prompt_input(f'  {verb} "{name}"? (y/N): ')
     return bool(confirm and confirm.lower() == 'y')
 
 
@@ -87,6 +86,6 @@ def reschedule_only(entry: ProjectEntry) -> str | None:
             print('  Could not parse that date.')
             return None
 
-    update_page(entry.page_id, build_property_update(follow_up_date=next_date))
+    reschedule_page(entry.page_id, next_date)
     print(f'  ✓ "{name}" → {next_date}')
     return next_date

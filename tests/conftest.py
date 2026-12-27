@@ -20,14 +20,21 @@ a flag any test can set.
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING, Never
 
 import httpx
 import pytest
 
+# Set before any `gtd` import: the developer's own gtd may be set to tarn, and
+# `gtd.api` refuses to load then.
+os.environ['GTD_BACKEND'] = 'notion'
+os.environ.pop('GTD_TARN_HOST', None)
+
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.fake_tarn import FakeTarn
     from tests.tui_driver import FakeNotion
 
 
@@ -110,3 +117,39 @@ def _block_calendar(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(gcal, '_run', _blocked)
     monkeypatch.setattr(gcal.shutil, 'which', lambda _name: '/blocked/gfunk')
+
+
+class SshBlockedError(RuntimeError):
+    """Raised when a test tries to start the real `ssh`."""
+
+
+@pytest.fixture(autouse=True)
+def _block_ssh(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The third net: tarn is reached through `ssh`, not `httpx`.
+
+    A live call would log in to the developer's own server.
+    """
+    from gtd.tarn import link
+
+    def _blocked() -> Never:
+        msg = 'Blocked a real `ssh` from the test suite.'
+        raise SshBlockedError(msg)
+
+    monkeypatch.setattr(link, 'find_ssh', _blocked)
+
+
+@pytest.fixture
+def tarn(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeTarn:
+    """gtd in tarn mode, with two live projects in a fake tarn."""
+    from tests.fake_tarn import FakeTarn, item
+    from tests.tui_driver import isolate_local_state
+
+    isolate_local_state(monkeypatch, tmp_path)
+    fake = FakeTarn(
+        **{
+            'Paint fence': item(),
+            'Mow lawn': item(next_step='Fuel the mower'),
+        }
+    )
+    fake.install(monkeypatch)
+    return fake

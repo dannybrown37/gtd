@@ -186,7 +186,8 @@ class SelectModal(ModalScreen[str | None]):
     (except j/k) jumps back to Input. Tab toggles between modes.
 
     If allow_new=True, typing a value with no matches and pressing Enter
-    creates a new option with that value.
+    creates a new option with that value. When it only matches part of
+    another option, the last row offers it as a new one.
     """
 
     DEFAULT_CSS = (
@@ -227,6 +228,7 @@ class SelectModal(ModalScreen[str | None]):
         self._allow_new = allow_new
         self._hidden_prefix = hidden_prefix
         self._filtered = self._matching('')
+        self._new_row: str | None = None
 
     def _matching(self, query: str) -> list[str]:
         """Items matching `query`, minus any hidden-prefix ones.
@@ -264,10 +266,20 @@ class SelectModal(ModalScreen[str | None]):
     @on(Input.Changed, '#filter-input')
     async def filter_changed(self, event: Input.Changed) -> None:
         self._filtered = self._matching(event.value)
+        self._new_row = None
+        typed = event.value.strip().casefold()
+        exact = any(typed == item.casefold() for item in self._all_items)
+        if self._allow_new and typed and self._filtered and not exact:
+            self._new_row = f'+ New: "{event.value.strip()}"'
+            self._filtered.append(self._new_row)
         lv = self.query_one('#select-list', ListView)
         hint = self.query_one('#new-hint', Static)
         await repopulate(
-            lv, (ListItem(Label(item)) for item in self._filtered)
+            lv,
+            (
+                ListItem(Label(item, markup=item != self._new_row))
+                for item in self._filtered
+            ),
         )
         if self._allow_new and event.value and not self._filtered:
             hint.update(f'↵ to create new: "{event.value}"')
@@ -308,7 +320,10 @@ class SelectModal(ModalScreen[str | None]):
         lv = self.query_one('#select-list', ListView)
         idx = lv.index
         if idx is not None and idx < len(self._filtered):
-            self.dismiss(self._filtered[idx])
+            chosen = self._filtered[idx]
+            if chosen == self._new_row:
+                chosen = self.query_one('#filter-input', Input).value.strip()
+            self.dismiss(chosen)
 
     def action_cursor_down(self) -> None:
         self.query_one('#select-list', ListView).action_cursor_down()

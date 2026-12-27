@@ -14,7 +14,7 @@ called, acceptance means it was called once with the page id.
 
 import pytest
 
-from gtd.notion import commands, log, review, today
+from gtd.notion import client, commands, log, review, today
 from gtd.notion.models import ProjectEntry
 from gtd.notion.review import _review_get_current
 
@@ -51,7 +51,10 @@ def archived(monkeypatch: pytest.MonkeyPatch):
 
     def _install(module: object) -> list[str]:
         calls: list[str] = []
-        monkeypatch.setattr(module, 'archive_page', calls.append)
+        # "Done" reaches it through `client.complete_page`.
+        monkeypatch.setattr(client, 'archive_page', calls.append)
+        if hasattr(module, 'archive_page'):
+            monkeypatch.setattr(module, 'archive_page', calls.append)
         return calls
 
     return _install

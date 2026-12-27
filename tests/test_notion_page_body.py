@@ -94,7 +94,9 @@ def test_clearing_the_notes_deletes_every_block(api):
 def test_new_lines_are_appended_in_batches_of_100(api):
     state, calls = api
     state['blocks'] = [_block('a', 'line 0')]
-    client.replace_page_body('p', '\n'.join(f'line {i}' for i in range(251)))
+    client.replace_page_body(
+        'p', '\n'.join(f'line {i}' for i in range(251)), was=''
+    )
     batches = [len(c[2]['children']) for c in _writes(calls)]
     assert batches == [100, 100, 50]
     first = _writes(calls)[0][2]['children'][0]

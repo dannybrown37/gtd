@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from gtd.notion.client import NOTION_API_URL, NOTION_VERSION, _handle_response
+from gtd.backend import switched
 from gtd.notion.config import load_config, save_config
 from gtd.notion.schema import DB_SCHEMA, STATUSES
 from gtd.ui import prompt_input
@@ -278,6 +279,7 @@ def _print_setup_summary(db_id: str) -> None:
     print('══════════════════════════════════\n')
 
 
+@switched('store')
 def init_database(*, upgrade: bool = False) -> None:
     """Interactive database initialization or upgrade."""
     config = load_config()

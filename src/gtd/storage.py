@@ -7,6 +7,8 @@ webapp reads and writes — and every surface here proxies to it. Without a
 configured server, or when it can't be reached, state falls back to the local
 JSON file. Routing the decision here rather than at each call site is what
 keeps the TUI and the webapp from drifting apart.
+
+In tarn mode the state is tarn's, and none of the above is used.
 """
 
 import json
@@ -15,6 +17,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from gtd.backend import switched
 from gtd.untyped import text_or_none
 
 
@@ -28,6 +31,8 @@ __all__ = [
     'local_reset_review_state',
     'local_save_review_state',
     'local_set_review_step',
+    'refresh_review_state',
+    'review_steps',
     'set_review_step',
     'set_weekly_habit_date',
 ]
@@ -49,6 +54,7 @@ def _config_value(key: str) -> str | None:
         return None
 
 
+@switched('review', 'remote_base')
 def _remote_base() -> tuple[str, str] | None:
     """The configured API base URL and key, or None to stay local."""
     url = os.environ.get('GTD_API_URL') or _config_value('api_url')
@@ -115,6 +121,17 @@ REVIEW_STEPS: list[tuple[str, str]] = [
     ('Review Calendar (Past & Upcoming)', 'manual'),
     ("Plan Next Week's Priorities", 'manual'),
 ]
+
+
+@switched('review')
+def review_steps() -> list[tuple[str, str]]:
+    """The steps the TUI walks: tarn has its own list and order."""
+    return REVIEW_STEPS
+
+
+@switched('review')
+def refresh_review_state() -> None:
+    """Read what the reminder row shows, off the UI thread. Tarn only."""
 
 
 def _write_habits(data: dict[str, Any]) -> None:
@@ -199,6 +216,7 @@ def current_week_start() -> str:
     return (today - timedelta(days=today.weekday())).isoformat()
 
 
+@switched('review')
 def get_weekly_habit_date(key: str) -> str | None:
     """Return the ISO date this habit was last marked done, or None."""
     if key == WEEKLY_REVIEW_HABIT:
@@ -208,6 +226,7 @@ def get_weekly_habit_date(key: str) -> str | None:
     return local_get_weekly_habit_date(key)
 
 
+@switched('review')
 def set_weekly_habit_date(key: str) -> None:
     """Mark a habit done today."""
     if key == WEEKLY_REVIEW_HABIT and (
@@ -225,6 +244,7 @@ def habit_done_this_week(key: str) -> bool:
     return last >= current_week_start()
 
 
+@switched('review')
 def load_review_state(num_steps: int) -> list[bool]:
     """Return saved step completion list for this week, or all-False."""
     payload = _remote_review()
@@ -235,6 +255,7 @@ def load_review_state(num_steps: int) -> list[bool]:
     return local_load_review_state(num_steps)
 
 
+@switched('review')
 def save_review_state(steps_done: list[bool]) -> None:
     """Persist step completion for this week.
 
@@ -252,6 +273,7 @@ def save_review_state(steps_done: list[bool]) -> None:
     local_save_review_state(steps_done)
 
 
+@switched('review')
 def set_review_step(index: int, *, done: bool) -> list[bool]:
     """Check or uncheck one step, and return the whole week's state.
 
@@ -267,6 +289,7 @@ def set_review_step(index: int, *, done: bool) -> list[bool]:
     return local_set_review_step(index, done=done)
 
 
+@switched('review')
 def reset_review_state() -> None:
     """Clear the saved weekly review state and completion marker."""
     if _remote_review('POST', '/review/reset') is not None:
