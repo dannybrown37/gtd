@@ -6,6 +6,7 @@ from typing import Any
 
 import httpx
 
+from gtd.backend import rules, switched
 from gtd.notion.client import (
     _handle_response,
     add_context,
@@ -37,6 +38,7 @@ def extract_agenda_context(header: str) -> str | None:
     return existing or candidate
 
 
+@switched('store', 'create_inbox_item')
 def _create_page(header: str) -> dict[str, Any]:
     """Create a new page in the Projects database with Triage status."""
     db_id = get_projects_db_id()
@@ -96,5 +98,8 @@ def capture_item(header: str | None = None) -> None:
             return
 
     _create_page(header)
-    status = 'Current Project' if _AGENDA_PATTERN.search(header) else 'Triage'
+    agenda = rules().capture_files_agendas and bool(
+        _AGENDA_PATTERN.search(header)
+    )
+    status = 'Current Project' if agenda else 'Triage'
     print(f'✓ Captured: "{header}" → {status}')

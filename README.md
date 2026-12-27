@@ -56,13 +56,18 @@ A TUI/CLI/API/PWA for personal productivity built around [GTD (Getting Things Do
 
 </details>
 
-*(Screenshots use fictional demo data, except the Calendar tab, which shows only meeting counts and busy hours — see `scripts/seed_demo_data.py` and `scripts/capture_screenshots.py` to regenerate them.)*
+<img src="docs/screenshots/tarn.svg" alt="Projects tab, with the data in tarn" width="800">
+
+*The same TUI with [tarn](#tarn-instead-of-notion) as the backend, showing made-up items from a throwaway tarn server.*
+
+*(Screenshots use fictional demo data, except the Calendar tab, which shows only meeting counts and busy hours — see `scripts/seed_demo_data.py` and `scripts/capture_screenshots.py` to regenerate the Notion ones.)*
 
 ## Requirements
 
 - Python 3.12+
 - [uv](https://docs.astral.sh/uv/) (for installation)
-- A [Notion integration token](https://developers.notion.com/) (for `gtd`)
+- A [Notion integration token](https://developers.notion.com/), or a
+  [tarn](#tarn-instead-of-notion) server you can log in to over SSH
 
 [fzf](https://github.com/junegunn/fzf) powers the interactive menus (legacy
 `gtd fzf` menu and several CLI prompts), but you don't need to install it
@@ -176,6 +181,7 @@ without opening the TUI:
 | `gtd dump` | Rapid-fire brain dump — capture everything, triage later. |
 | `gtd config` | View or set GTD configuration. |
 | `gtd config notes-editor` | Set notes editor: inline (TUI TextArea) or external (uses $EDITOR). |
+| `gtd config backend` | Choose where your data lives: notion (default) or tarn over SSH. |
 | `gtd fzf` | Launch the legacy fzf-based interactive GTD menu. |
 | `gtd tui` | Launch the interactive GTD TUI. |
 | `gtd api` | Start the GTD HTTP API server (requires: gtd-tui[api]). |
@@ -248,6 +254,49 @@ Tuning, all optional:
 | `calendar_day_start` | `08:00` | Start of the window free time is measured in |
 | `calendar_day_end` | `20:00` | End of that window |
 | `GTD_GFUNK_BIN` | `gfunk` on PATH | Where the `gfunk` binary lives |
+
+## Tarn instead of Notion
+
+Notion is the default. `gtd` can also keep its data in tarn, a self-hosted
+notes server, where each item is a Markdown note in the `GTD/` folder.
+
+```
+gtd (TUI, CLI) ─► unix socket ─► ssh ─► tarn's local API on the server
+```
+
+Set it up. `my-server` is any host or alias that `ssh` knows:
+
+```bash
+ssh my-server true                         # must work with no password prompt
+gtd config backend tarn --host my-server   # tests the link, then saves
+gtd config backend notion                  # switch back
+```
+
+The settings are `backend` and `tarn_host` in `~/.config/gtd/config.json`.
+`GTD_BACKEND` and `GTD_TARN_HOST` win over them.
+
+**What SSH access means.** `gtd` uses your own SSH login and stores no tarn
+password or token. Anyone who can use that login can reach *all* of tarn, not
+only GTD. `gtd` itself only makes a fixed list of calls, and only for notes
+inside `GTD/`. It opens the link on first use, opens no TCP port on your
+computer, and closes the link when it exits. A host whose SSH settings have a
+`LocalForward`, `RemoteForward` or `DynamicForward` is refused: use an alias
+without them. SSH checks the host key as usual:
+connect once by hand first.
+
+**What is different in tarn mode:**
+
+- "Done" marks the note as Done and keeps it. "Delete" and "Drop" move it to
+  tarn's trash.
+- Views follow tarn's rules, such as "later today" snoozes, and the weekly
+  review has tarn's eight steps.
+- Contexts, areas and list categories come from the items. You can type a new
+  one on an item, but you cannot add, rename or remove one by itself.
+- If your notes clash with a change made in tarn, `gtd` keeps tarn's version
+  and saves yours as a new Inbox item named `(unsaved ...)`.
+- `gtd api` and the web app work with Notion only, and refuse to start.
+- There is no offline mode and no copy of your items on disk. While `$EDITOR`
+  is open, the text is in a private temp file.
 
 ## HTTP API
 
@@ -333,6 +382,7 @@ sections shouldn't drift in practice.
 
 - **GTD projects/inbox, Areas of Focus, List Categories**: Notion database (configured via `gtd init` or `NOTION_NOTES_TOKEN` / `NOTION_PROJECTS_DB_ID` env vars) — Areas and List Categories are select-field options on that database, managed via `gtd areas`/the Someday tab and the Lists tab respectively, not separate files
 - **Weekly review state**: JSON file in `~/.local/share/gtd/`
+- **With tarn as the backend**: all of the above lives in tarn, and nothing goes to Notion or to `GTD_API_URL`
 
 ## Project structure
 
@@ -340,6 +390,7 @@ sections shouldn't drift in practice.
 ```
 src/gtd/
 ├── api.py          # Thin Flask wrapper around GTD Notion operations for iOS Shortcuts.
+├── backend.py      # Where the data lives: Notion (the default) or tarn. The one switch.
 ├── cli.py          # GTD CLI — David Allen's Getting Things Done powered by Notion.
 ├── clipboard.py    # Write text to the system clipboard.
 ├── gcal.py         # Google Calendar, read-only, borrowed from `gfunk`.
@@ -365,6 +416,13 @@ src/gtd/
 │   ├── today.py    # Today view and snooze commands.
 │   ├── triage.py   # Interactive triage flow for processing inbox items.
 │   └── views.py    # The one definition of what each GTD view contains.
+├── tarn/
+│   ├── api.py      # Every call gtd makes to tarn. Nothing else may talk to it.
+│   ├── keeper.py   # Runs `ssh` for one gtd process, and never outlives it.
+│   ├── link.py     # The SSH link to tarn: one per run, opened on first use.
+│   ├── preview.py  # What fzf runs to fill its preview pane: ask the gtd that started it.
+│   ├── review.py   # Weekly review state, kept by tarn and shared with its own review screen.
+│   └── store.py    # The tarn twin of each `@switched` function that reads or writes items.
 └── webapp/
     └── icons/
 scripts/

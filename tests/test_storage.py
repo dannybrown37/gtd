@@ -272,7 +272,8 @@ class TestReviewSteps:
         """The API serves these to the webapp; a TUI copy would drift."""
         from gtd import gtd_tui
 
-        assert gtd_tui._GTD_REVIEW_STEPS is REVIEW_STEPS  # noqa: SLF001
+        checklist = gtd_tui._review_checklist()  # noqa: SLF001
+        assert checklist.split('\n') == [f'  □ {s}' for s, _ in REVIEW_STEPS]
 
 
 class TestSetReviewStep:

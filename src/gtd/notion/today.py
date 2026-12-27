@@ -6,10 +6,12 @@ from typing import Any
 
 __all__ = ['list_today', 'snooze_today']
 
+from gtd.backend import rules
 from gtd.notion.client import (
-    archive_page,
     build_property_update,
+    complete_page,
     get_page_body,
+    snooze_entry,
     update_page,
 )
 from gtd.notion.entries import (
@@ -31,6 +33,7 @@ def list_today() -> None:  # noqa: C901, PLR0912
         print('\n  Nothing actionable today. Nice! 🎉\n')
         return
 
+    done_label = rules().done_label
     while actionable:
         entry = select_entry(
             actionable,
@@ -49,7 +52,7 @@ def list_today() -> None:  # noqa: C901, PLR0912
                 'Snooze until tomorrow',
                 'Waiting For',
                 'Update fields',
-                'Mark done (moves to trash)',
+                done_label,
                 'Back to list',
             ],
             prompt=f'"{entry.header.strip()}"',
@@ -67,10 +70,7 @@ def list_today() -> None:  # noqa: C901, PLR0912
                         e for e in actionable if e.page_id != entry.page_id
                     ]
             case 'Snooze until tomorrow':
-                props = build_property_update(
-                    follow_up_date=tomorrow,
-                )
-                update_page(entry.page_id, props)
+                snooze_entry(entry, tomorrow)
                 print(
                     f'  ✓ "{entry.header.strip()}" snoozed until {tomorrow}',
                 )
@@ -104,10 +104,12 @@ def list_today() -> None:  # noqa: C901, PLR0912
                     ]
             case 'Update fields':
                 _edit_entry_fields(entry)
-            case 'Mark done (moves to trash)':
-                if _confirm_delete(entry):
-                    archive_page(entry.page_id)
-                    print(f'  ✓ "{entry.header.strip()}" → deleted')
+            case _ if action == done_label:
+                if _confirm_delete(entry, rules().done_question):
+                    complete_page(entry.page_id)
+                    print(
+                        f'  ✓ "{entry.header.strip()}" → {rules().done_result}'
+                    )
                     actionable = [
                         e for e in actionable if e.page_id != entry.page_id
                     ]
@@ -139,8 +141,7 @@ def snooze_today() -> None:
     count = 0
     for entry in actionable:
         if entry.header.strip() in selected_set:
-            props = build_property_update(follow_up_date=tomorrow)
-            update_page(entry.page_id, props)
+            snooze_entry(entry, tomorrow)
             count += 1
 
     suffix = 's' if count != 1 else ''

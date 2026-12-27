@@ -13,6 +13,7 @@ from types import ModuleType
 import pytest
 
 from gtd.notion import (
+    client,
     commands,
     display,
     entries,
@@ -20,6 +21,7 @@ from gtd.notion import (
     review,
     today,
     triage,
+    views,
 )
 from gtd.notion.client import build_property_update
 from gtd.notion.entries import (
@@ -107,7 +109,7 @@ def script(monkeypatch: pytest.MonkeyPatch):
             'archive_page': s.archive,
             'get_page_body': lambda _pid: '',
         }
-        for module in modules:
+        for module in (client, entries, *modules):
             for name, fake in replacements.items():
                 if hasattr(module, name):
                     monkeypatch.setattr(module, name, fake)
@@ -401,7 +403,7 @@ class TestReview:
     def test_someday_keep_activate_drop(self, script, monkeypatch, capsys):
         entries = [_entry(page_id=p) for p in ('k', 'a', 'd')]
         monkeypatch.setattr(review, 'entries_for_status', lambda _s: entries)
-        monkeypatch.setattr(review, '_confirm_delete', lambda _e: True)
+        monkeypatch.setattr(review, '_confirm_delete', lambda *_a: True)
         s = script(
             review,
             picks=['Keep', 'Activate (→ Current Project)', 'Drop (archive)'],
@@ -458,7 +460,7 @@ class TestReview:
         monkeypatch.setattr(
             review, 'entries_for_status', lambda _s: [_entry()]
         )
-        monkeypatch.setattr(review, '_confirm_delete', lambda _e: confirmed)
+        monkeypatch.setattr(review, '_confirm_delete', lambda *_a: confirmed)
         s = script(review, picks=picks)
         review.review_someday()
         assert s.writes == []
@@ -494,7 +496,7 @@ class TestReview:
         edited: list[ProjectEntry] = []
         monkeypatch.setattr(review, 'entries_for_status', by_status.get)
         monkeypatch.setattr(review, '_edit_entry_fields', edited.append)
-        monkeypatch.setattr(review, '_confirm_delete', lambda _e: confirmed)
+        monkeypatch.setattr(review, '_confirm_delete', lambda *_a: confirmed)
         s = script(review, picks=['Update fields', 'Mark done', None])
         _review_get_current()
 
@@ -688,7 +690,9 @@ class TestEntries:
         monkeypatch.setattr(entries, 'get_page_body', lambda _pid: 'old')
         written: list[str] = []
         monkeypatch.setattr(
-            entries, 'replace_page_body', lambda _pid, b: written.append(b)
+            entries,
+            'replace_page_body',
+            lambda _pid, b, **_kw: written.append(b),
         )
         _edit_notes(_entry())
         assert written == ([replaced] if replaced else [])
@@ -731,7 +735,7 @@ class TestEntries:
             filters.append(filter_obj)
             return []
 
-        monkeypatch.setattr(entries, 'query_database', query)
+        monkeypatch.setattr(views, 'query_database', query)
         entries.update_entry()
         statuses = [f['select']['equals'] for f in filters[0]['or']]
         assert statuses == ['Current Project', 'List']
@@ -762,7 +766,7 @@ class TestEntries:
             filters.append(filter_obj)
             return []
 
-        monkeypatch.setattr(entries, 'query_database', query)
+        monkeypatch.setattr(views, 'query_database', query)
         entries.list_entries(**kwargs)
         assert filters == [expected_filter]
 

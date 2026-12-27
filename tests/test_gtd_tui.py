@@ -261,7 +261,7 @@ class TestOpenStepsEditor:
         def fake_run(args, check=False) -> None:  # noqa: ARG001, FBT002
             captured['args'] = args
 
-        with patch('gtd.gtd_tui.subprocess.run', side_effect=fake_run):
+        with patch('gtd.ui.subprocess.run', side_effect=fake_run):
             asyncio.run(_open_steps_editor(fake_app))
         return captured['args']
 
@@ -800,7 +800,7 @@ class TestTodayHabitRow:
                     await pilot.pause()
                     lv = content.query_one('#entry-list', VimListView)
                     item = lv.children[0]
-                    content._mark_habit_done(item)  # noqa: SLF001
+                    await content._mark_habit_done(item)  # noqa: SLF001
                     await pilot.pause()
                     return (
                         len(lv.query(ListItem)),
@@ -1064,9 +1064,10 @@ class TestStepFanfare:
         assert msg in _STEP_MESSAGES
 
     def test_the_last_step_gets_the_finale(self):
-        from gtd.gtd_tui import _REVIEW_FINALE_MESSAGES, _GTD_REVIEW_STEPS
+        from gtd.gtd_tui import _REVIEW_FINALE_MESSAGES
+        from gtd.storage import REVIEW_STEPS
 
-        all_but_last = list(range(len(_GTD_REVIEW_STEPS) - 1))
+        all_but_last = list(range(len(REVIEW_STEPS) - 1))
         _, msg = self._toggle_and_capture(done_before=all_but_last)
         assert msg in _REVIEW_FINALE_MESSAGES
 

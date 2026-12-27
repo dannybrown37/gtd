@@ -2,12 +2,15 @@
 
 import os
 import sys
+from datetime import UTC, datetime
 from http import HTTPStatus
 from typing import Any
 
 import httpx
 
+from gtd.backend import refuse_tarn, switched
 from gtd.notion.config import get_config_value
+from gtd.notion.models import ProjectEntry, advance_steps
 from gtd.notion.schema import (
     WAITING_FOR_STATUS,
     default_waiting_for_follow_up,
@@ -18,9 +21,13 @@ __all__ = [
     'NotionAPIError',
     'add_context',
     'add_list_category',
+    'advance_step',
     'append_page_note',
     'archive_page',
     'build_property_update',
+    'complete_page',
+    'create_list_item',
+    'ensure_context',
     'get_contexts',
     'get_list_categories',
     'get_page_body',
@@ -33,6 +40,9 @@ __all__ = [
     'rename_context',
     'rename_list_category',
     'replace_page_body',
+    'reschedule_page',
+    'snooze_entry',
+    'triage_entry',
     'update_page',
 ]
 
@@ -87,7 +97,12 @@ def _handle_response(response: httpx.Response) -> None:
 
 
 def get_token() -> str:
-    """Get Notion token from config file or environment."""
+    """Get Notion token from config file or environment.
+
+    Every Notion call needs one, so this is also what keeps tarn mode from
+    ever contacting Notion.
+    """
+    refuse_tarn('This')
     token = get_config_value('token') or os.environ.get('NOTION_NOTES_TOKEN')
     if not bool(token):
         print('Error: Notion token not configured.')
@@ -98,6 +113,7 @@ def get_token() -> str:
 
 def get_projects_db_id() -> str:
     """Get GTD Projects database ID from config file or environment."""
+    refuse_tarn('This')
     db_id = get_config_value('database_id') or os.environ.get(
         'NOTION_PROJECTS_DB_ID',
     )
@@ -180,6 +196,7 @@ def get_database_schema(
     return response.json()
 
 
+@switched('store')
 def get_select_options(property_name: str) -> list[str]:
     """Get available options for a select property."""
     schema = get_database_schema()
@@ -193,6 +210,7 @@ def get_list_categories() -> list[str]:
     return get_select_options('List Category')
 
 
+@switched('store', 'add_option')
 def add_list_category(name: str) -> None:
     """Add a new list category to the Notion schema."""
     schema = get_database_schema()
@@ -215,6 +233,7 @@ def add_list_category(name: str) -> None:
     _handle_response(response)
 
 
+@switched('store', 'remove_option')
 def remove_list_category(name: str) -> None:
     """Remove a list category from the Notion schema."""
     schema = get_database_schema()
@@ -233,6 +252,7 @@ def remove_list_category(name: str) -> None:
     _handle_response(response)
 
 
+@switched('store', 'rename_option')
 def rename_list_category(old_name: str, new_name: str) -> None:
     """Rename a list category in the Notion schema."""
     schema = get_database_schema()
@@ -270,6 +290,7 @@ def _area_options(schema: dict[str, Any]) -> list[dict[str, Any]]:
     )
 
 
+@switched('store', 'add_option')
 def add_area(name: str) -> None:
     """Add a new area of focus to the Notion schema."""
     schema = get_database_schema()
@@ -285,6 +306,7 @@ def add_area(name: str) -> None:
     _handle_response(response)
 
 
+@switched('store', 'remove_option')
 def remove_area(name: str) -> None:
     """Remove an area of focus from the Notion schema."""
     schema = get_database_schema()
@@ -301,6 +323,7 @@ def remove_area(name: str) -> None:
     _handle_response(response)
 
 
+@switched('store', 'rename_option')
 def rename_area(old_name: str, new_name: str) -> None:
     """Rename an area of focus in the Notion schema."""
     schema = get_database_schema()
@@ -321,6 +344,7 @@ def get_contexts() -> list[str]:
     return get_select_options('Context')
 
 
+@switched('store', 'add_option')
 def add_context(name: str) -> None:
     """Add a new context to the Notion schema."""
     schema = get_database_schema()
@@ -340,6 +364,7 @@ def add_context(name: str) -> None:
     _handle_response(response)
 
 
+@switched('store', 'remove_option')
 def remove_context(name: str) -> None:
     """Remove a context from the Notion schema."""
     schema = get_database_schema()
@@ -356,6 +381,7 @@ def remove_context(name: str) -> None:
     _handle_response(response)
 
 
+@switched('store', 'rename_option')
 def rename_context(old_name: str, new_name: str) -> None:
     """Rename a context and update all items with that context."""
     # First, fetch all items with old context (while option still exists)
@@ -389,6 +415,7 @@ def get_page(page_id: str) -> dict[str, Any]:
     return response.json()
 
 
+@switched('store')
 def update_page(page_id: str, properties: dict[str, Any]) -> dict[str, Any]:
     """Update a Notion page's properties."""
     url = f'{NOTION_API_URL}/pages/{page_id}'
@@ -419,6 +446,7 @@ def _extract_block_text(block: dict[str, Any]) -> str | None:
     return f'{prefix}{content}'
 
 
+@switched('store')
 def get_page_body(page_id: str) -> str:
     """Fetch the text content from a page's body blocks."""
     url = f'{NOTION_API_URL}/blocks/{page_id}/children'
@@ -471,11 +499,18 @@ def _update_block_text(block_id: str, text: str) -> None:
     _handle_response(response)
 
 
-def replace_page_body(page_id: str, text: str) -> None:
+@switched('store')
+def replace_page_body(
+    page_id: str,
+    text: str,
+    *,
+    was: str = '',  # noqa: ARG001
+) -> str:
     """Replace a page's body with new text, minimizing API calls.
 
     Only updates blocks that changed, appends new ones, and
-    deletes extras.
+    deletes extras. `was` is the body the text was typed over, as
+    `get_page_body` gave it; tarn needs it to merge. Returns what was saved.
     """
     url = f'{NOTION_API_URL}/blocks/{page_id}/children'
     response = _get(url)
@@ -517,8 +552,10 @@ def replace_page_body(page_id: str, text: str) -> None:
             batch = children[i : i + 100]
             resp = _patch(url, json={'children': batch})
             _handle_response(resp)
+    return text
 
 
+@switched('store')
 def build_property_update(  # noqa: C901, PLR0912
     *,
     name: str | None = None,
@@ -585,6 +622,7 @@ def build_property_update(  # noqa: C901, PLR0912
     return props
 
 
+@switched('store')
 def archive_page(page_id: str) -> dict[str, Any]:
     """Move a Notion page to trash."""
     url = f'{NOTION_API_URL}/pages/{page_id}'
@@ -592,3 +630,72 @@ def archive_page(page_id: str) -> dict[str, Any]:
     response = _patch(url, json=payload)
     _handle_response(response)
     return response.json()
+
+
+# region What the user did
+#
+# Notion has one write for most of these. Tarn has its own endpoint for each,
+# so callers say what happened rather than which fields to set.
+
+
+@switched('store')
+def complete_page(page_id: str) -> None:
+    """The item is done. In Notion that means the trash."""
+    archive_page(page_id)
+
+
+@switched('store')
+def advance_step(page_id: str, next_step: str) -> None:
+    """The first of these steps is done."""
+    update_page(
+        page_id, build_property_update(next_step=advance_steps(next_step))
+    )
+
+
+@switched('store')
+def reschedule_page(page_id: str, day: str) -> None:
+    """A recurring item was done, and comes back on `day`."""
+    update_page(page_id, build_property_update(follow_up_date=day))
+
+
+@switched('store')
+def snooze_entry(entry: ProjectEntry, day: str) -> None:
+    """Hide the item until `day`."""
+    update_page(entry.page_id, build_property_update(follow_up_date=day))
+
+
+@switched('store')
+def triage_entry(entry: ProjectEntry, **fields: str | None) -> None:
+    """File an inbox item with `build_property_update`'s fields."""
+    update_page(entry.page_id, build_property_update(**fields))
+
+
+@switched('store')
+def ensure_context(name: str) -> None:
+    """Make sure an item can use this context."""
+    add_context(name)
+
+
+@switched('store')
+def create_list_item(name: str, category: str, extra: str = '') -> None:
+    """Add an item straight to a reference list."""
+    properties: dict[str, Any] = {
+        **build_property_update(
+            name=name, status='List', list_category=category
+        ),
+        'Created Date': {
+            'date': {
+                'start': datetime.now(tz=UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
+            }
+        },
+    }
+    if extra:
+        properties.update(build_property_update(success_condition=extra))
+    payload = {
+        'parent': {'database_id': get_projects_db_id()},
+        'properties': properties,
+    }
+    _handle_response(_post(f'{NOTION_API_URL}/pages', json=payload))
+
+
+# endregion What the user did

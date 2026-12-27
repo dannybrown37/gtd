@@ -20,8 +20,9 @@ import pytest
 from textual.screen import Screen
 from textual.widgets import Input, Label, ListItem, ListView, Static
 from textual.widgets import TabbedContent, TabPane, TextArea
+from textual.worker import WorkerCancelled
 
-from gtd import gcal, gtd_tui, storage
+from gtd import gcal, storage, ui
 from gtd.gtd_tui import (
     BaseEntryContent,
     CelebrationScreen,
@@ -142,9 +143,11 @@ class FakeNotion:
             page_id, header=header, status='Triage', context=''
         )
 
-    def replace_body(self, page_id: str, body: str) -> None:
+    def replace_body(self, page_id: str, body: str, *, was: str) -> str:
+        assert was == self.notes.get(page_id, '')
         self._write()
         self.notes[page_id] = body
+        return body
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         def add_to(options: list[str]) -> Callable[[str], None]:
@@ -226,7 +229,7 @@ def fake_editor(
         path = Path(argv[-1])
         path.write_text(edit(path.read_text()))
 
-    monkeypatch.setattr(gtd_tui.subprocess, 'run', run)
+    monkeypatch.setattr(ui.subprocess, 'run', run)
     monkeypatch.setattr(GTDApp, 'suspend', contextlib.nullcontext)
 
 
@@ -393,7 +396,11 @@ class Tui:
 
     async def settle(self) -> None:
         """Let the background writes and fetches started so far finish."""
-        await self.app.workers.wait_for_complete()
+        while True:
+            # Cancelled means a newer worker replaced it: wait for that one.
+            with contextlib.suppress(WorkerCancelled):
+                await self.app.workers.wait_for_complete()
+                break
         await self.pilot.pause()
 
 

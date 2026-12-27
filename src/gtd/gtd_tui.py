@@ -5,14 +5,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
-import os
 import random
 import re
-import subprocess
-import tempfile
 from datetime import date, datetime, time, timedelta
 from functools import partial
-from pathlib import Path
 from typing import (
     Any,
     ClassVar,
@@ -64,7 +60,7 @@ from gtd.notion.schema import (
     is_agenda_entry,
     strip_agenda_person,
 )
-from gtd.storage import REVIEW_STEPS
+from gtd.storage import review_steps
 from gtd.tui import (
     ConfirmModal,
     InputModal,
@@ -74,7 +70,8 @@ from gtd.tui import (
     remove_list_item,
     repopulate,
 )
-from gtd import clipboard, gcal
+from gtd import backend, clipboard, gcal
+from gtd.ui import edit_text
 from gtd.version import get_version
 
 
@@ -131,20 +128,29 @@ class SplitFooter(Footer):
 # ── Entry renderers ──────────────────────────────────────────────────────────
 
 
+def _literal(text: str) -> str:
+    """Item text for a markup string: `[x]` is a ticked box, not a style."""
+    escaped = text.replace('[', '\\[')
+    # A last backslash would escape the tag that follows it.
+    return f'{escaped} ' if escaped.endswith('\\') else escaped
+
+
 def _render_steps_block(steps: list[str]) -> list[str]:
     lines = [f'  [dim]{"Steps:".ljust(12)}[/dim]']
     for i, step in enumerate(steps):
         if i == 0:
-            lines.append(f'    [cyan]→[/cyan] {step}')
+            lines.append(f'    [cyan]→[/cyan] {_literal(step)}')
         else:
-            lines.append(f'    [dim]  {i + 1}. {step}[/dim]')
+            lines.append(f'    [dim]  {i + 1}. {_literal(step)}[/dim]')
     return lines
 
 
 def _render_entry_detail(entry: ProjectEntry, notes: str | None = None) -> str:  # noqa: C901, PLR0912
+    from gtd.notion.views import is_snoozed
+
     icon = STATUS_ICONS.get(entry.status, '·')
     lines = [
-        f'{icon} [bold cyan]{entry.header.strip()}[/bold cyan]',
+        f'{icon} [bold cyan]{_literal(entry.header.strip())}[/bold cyan]',
         '',
     ]
 
@@ -152,6 +158,7 @@ def _render_entry_detail(entry: ProjectEntry, notes: str | None = None) -> str: 
         padded = f'{label}:'.ljust(12)
         if not value:
             return f'  [dim]{padded} (none)[/dim]'
+        value = _literal(value)
         val = f'[{color}]{value}[/{color}]' if color else value
         return f'  [dim]{padded}[/dim] {val}'
 
@@ -167,6 +174,9 @@ def _render_entry_detail(entry: ProjectEntry, notes: str | None = None) -> str: 
         lines.append(row('Due', entry.due_date, _due_colour(entry.due_date)))
     if bool(entry.follow_up_date):
         lines.append(row('Follow-up', entry.follow_up_date, 'cyan'))
+    if is_snoozed(entry):
+        until = (entry.snooze_until or '')[11:]
+        lines.append(row('Snoozed', f'until {until} today', 'cyan'))
     if entry.created_date:
         try:
             created = datetime.fromisoformat(
@@ -199,7 +209,7 @@ def _render_entry_detail(entry: ProjectEntry, notes: str | None = None) -> str: 
     elif notes.strip():
         lines.append('[dim]── Notes ──[/dim]')
         for line in notes.split('\n'):
-            lines.append(f'  {line}' if line.strip() else '')
+            lines.append(f'  {_literal(line)}' if line.strip() else '')
     else:
         lines.append('[dim]No notes.[/dim]')
 
@@ -230,13 +240,19 @@ def _due_markup(due_date: str | None, *, today: str | None = None) -> str:
 
 def _render_entry_summary(entry: ProjectEntry) -> str:
     icon = STATUS_ICONS.get(entry.status, '·')
-    ctx = f'  [dim][{entry.context}][/dim]' if entry.context else ''
+    ctx = (
+        f'  [dim]{_literal(f"[{entry.context}]")}[/dim]'
+        if entry.context
+        else ''
+    )
     marked = _due_markup(entry.due_date)
     due = f'  {marked}' if marked else ''
     next_step = (
-        f'\n  [dim]→ {entry.current_step}[/dim]' if entry.current_step else ''
+        f'\n  [dim]→ {_literal(entry.current_step)}[/dim]'
+        if entry.current_step
+        else ''
     )
-    return f'{icon} {entry.header.strip()}{ctx}{due}{next_step}'
+    return f'{icon} {_literal(entry.header.strip())}{ctx}{due}{next_step}'
 
 
 # ── Weekly habit helpers ─────────────────────────────────────────────────────
@@ -245,13 +261,9 @@ WEEKLY_HABITS: list[tuple[str, str]] = [
     ('weekly_review', 'Weekly Review'),
 ]
 
-# Defined in storage.py so the HTTP API can serve the same list to the webapp
-# without importing Textual. Don't re-inline it here.
-_GTD_REVIEW_STEPS = REVIEW_STEPS
 
-_GTD_REVIEW_CHECKLIST = '\n'.join(
-    f'  □ {label}' for label, _ in _GTD_REVIEW_STEPS
-)
+def _review_checklist() -> str:
+    return '\n'.join(f'  □ {label}' for label, _ in review_steps())
 
 
 def _week_start_iso() -> str:
@@ -305,7 +317,7 @@ def _render_habit_detail(key: str, label: str) -> str:
     if key == 'weekly_review':
         lines += [
             '[dim]── GTD Weekly Review checklist ──[/dim]',
-            _GTD_REVIEW_CHECKLIST,
+            _review_checklist(),
         ]
 
     lines += [
@@ -452,7 +464,7 @@ class EntryListItem(ListItem):
     @staticmethod
     def _format(entry: ProjectEntry) -> str:
         icon = STATUS_ICONS.get(entry.status, '·')
-        return f'{icon} {entry.header.strip()}'
+        return f'{icon} {_literal(entry.header.strip())}'
 
     @override
     def compose(self) -> ComposeResult:
@@ -471,11 +483,11 @@ class ListEntryListItem(ListItem):
         super().__init__()
         self.page_id = entry.page_id
         svc = (
-            f'  [dim]{entry.success_condition}[/dim]'
+            f'  [dim]{_literal(entry.success_condition)}[/dim]'
             if entry.success_condition
             else ''
         )
-        self._text = f'📋 {entry.header.strip()}{svc}'
+        self._text = f'📋 {_literal(entry.header.strip())}{svc}'
 
     @override
     def compose(self) -> ComposeResult:
@@ -553,8 +565,8 @@ class NextStepListItem(EntryListItem):
     @staticmethod
     @override
     def _format(entry: ProjectEntry) -> str:
-        step = entry.current_step
-        project = entry.header.strip()
+        step = _literal(entry.current_step)
+        project = _literal(entry.header.strip())
         marked = _due_markup(entry.due_date)
         due = f'  {marked}' if marked else ''
         if step:
@@ -578,7 +590,7 @@ def _context_grouped_items(
         ctx = entry.context or ''
         if ctx != current_ctx:
             current_ctx = ctx
-            items.append(SeparatorListItem(ctx or '(no context)'))
+            items.append(SeparatorListItem(_literal(ctx) or '(no context)'))
         items.append(item_cls(entry))
     return items
 
@@ -782,14 +794,8 @@ async def _open_steps_editor(app: App[Any], initial_text: str = '') -> str:
         '#   3. Follow up in two weeks\n'
         '# Lines starting with # are ignored.\n\n'
     )
-    fd, tmp_path = tempfile.mkstemp(suffix='.md')
-    with open(fd, 'w') as f:  # noqa: PTH123
-        f.write(instructions + initial_text)
-    editor = os.environ.get('EDITOR', 'nvim')
     with app.suspend():
-        subprocess.run([editor, '+', tmp_path], check=False)  # noqa: S603
-    content = Path(tmp_path).read_text()
-    Path(tmp_path).unlink(missing_ok=True)
+        content = edit_text(instructions + initial_text, '+')
     lines = [ln for ln in content.split('\n') if not ln.startswith('#')]
     from gtd.notion.models import format_steps, parse_steps
 
@@ -867,15 +873,8 @@ async def _get_edited_body(app: App[Any], title: str, body: str) -> str | None:
     """Return edited body via inline modal or external $EDITOR per config."""
     if _use_inline_editor():
         return await app.push_screen_wait(EditNotesModal(title, initial=body))
-    fd, tmp_path = tempfile.mkstemp(suffix='.md')
-    with open(fd, 'w') as f:  # noqa: PTH123
-        f.write(body)
-    editor = os.environ.get('EDITOR', 'nvim')
     with app.suspend():
-        subprocess.run([editor, tmp_path], check=False)  # noqa: S603
-    new_body = Path(tmp_path).read_text()
-    Path(tmp_path).unlink(missing_ok=True)
-    return new_body
+        return edit_text(body)
 
 
 async def _shared_edit_notes(
@@ -893,10 +892,23 @@ async def _shared_edit_notes(
     new_body = await _get_edited_body(app, entry.header.strip(), body)
     if new_body is None or new_body == body:
         return
-    await loop.run_in_executor(
-        None, replace_page_body, entry.page_id, new_body
-    )
-    notes_cache[entry.page_id] = new_body
+    try:
+        saved = await loop.run_in_executor(
+            None,
+            partial(replace_page_body, entry.page_id, new_body, was=body),
+        )
+    except Exception as e:
+        # The editor's file is gone, so this is the last copy of the text.
+        if not clipboard.copy_text(new_body):
+            app.copy_to_clipboard(new_body)
+        app.notify(
+            f'⚠ Notes not saved: {e} (Your text is on the clipboard.)',
+            severity='error',
+            timeout=15,
+        )
+        notes_cache.pop(entry.page_id, None)
+        return
+    notes_cache[entry.page_id] = saved
     app.notify('Notes saved')
     refresh_cb()
 
@@ -939,16 +951,15 @@ async def _shared_reschedule_only(
             app.notify('Could not parse date', severity='warning')
             return None
 
-    from gtd.notion.client import build_property_update, update_page
+    from gtd.notion.client import reschedule_page
 
     loop = asyncio.get_running_loop()
-    await loop.run_in_executor(
-        None,
-        update_page,
-        entry.page_id,
-        build_property_update(follow_up_date=next_date),
-    )
+    await loop.run_in_executor(None, reschedule_page, entry.page_id, next_date)
     return next_date
+
+
+def _load_error_text(error: Exception) -> str:
+    return f'{backend.rules().title} error: {error}'
 
 
 # ── Base entry content ───────────────────────────────────────────────────────
@@ -991,10 +1002,30 @@ class BaseEntryContent(Vertical):
     BaseEntryContent LoadingIndicator { height: 3; }
     """
 
+    # Edits to the stored list of areas or categories, which tarn lacks.
+    _OPTION_ACTIONS: ClassVar[set[str]] = {
+        'add_area',
+        'remove_area',
+        'rename_area',
+        'add_category',
+        'remove_category',
+        'rename_category',
+    }
+
     def __init__(self) -> None:
         super().__init__()
         self._entries: list[ProjectEntry] = []
         self._notes: dict[str, str] = {}
+
+    @override
+    def check_action(
+        self,
+        action: str,
+        parameters: tuple[object, ...],
+    ) -> bool | None:
+        if action in self._OPTION_ACTIONS:
+            return backend.rules().options_editable
+        return super().check_action(action, parameters)
 
     @override
     def compose(self) -> ComposeResult:
@@ -1030,7 +1061,7 @@ class BaseEntryContent(Vertical):
             entries = self._fetch()
             self.app.call_from_thread(self._set_entries, entries)
         except Exception as e:
-            msg = f'Notion error: {e}'
+            msg = _load_error_text(e)
             self.app.call_from_thread(
                 lambda: self.app.notify(msg, severity='error')
             )
@@ -1199,10 +1230,10 @@ class BaseEntryContent(Vertical):
 
     @work(thread=True)
     def _done_worker(self, page_id: str) -> None:
-        from gtd.notion.client import NotionAPIError, archive_page
+        from gtd.notion.client import NotionAPIError, complete_page
 
         with contextlib.suppress(NotionAPIError):
-            archive_page(page_id)
+            complete_page(page_id)
 
     @work(thread=True)
     def _update_worker(self, page_id: str, props: dict[str, Any]) -> None:
@@ -1251,7 +1282,7 @@ class BaseEntryContent(Vertical):
             if not confirmed:
                 return
         new_text = advance_steps(entry.next_step)
-        self._advance_step_worker(entry.page_id, new_text)
+        self._advance_step_worker(entry.page_id, entry.next_step)
         entry.next_step = new_text
         self._update_detail()
         remaining = len(entry.steps)
@@ -1261,10 +1292,10 @@ class BaseEntryContent(Vertical):
             self.app.notify('✓ All steps complete!')
 
     @work(thread=True)
-    def _advance_step_worker(self, page_id: str, new_text: str) -> None:
-        from gtd.notion.client import build_property_update, update_page
+    def _advance_step_worker(self, page_id: str, next_step: str) -> None:
+        from gtd.notion.client import advance_step
 
-        update_page(page_id, build_property_update(next_step=new_text))
+        advance_step(page_id, next_step)
 
     async def action_activate(self) -> None:
         entry = self._current_entry()
@@ -1346,9 +1377,8 @@ class BaseEntryContent(Vertical):
         from dateutil import parser as dateparser
         from gtd.notion.client import (
             archive_page,
-            build_property_update,
             get_select_options,
-            update_page,
+            triage_entry,
         )
         from gtd.notion.triage import TRIAGE_STATUSES
 
@@ -1359,7 +1389,7 @@ class BaseEntryContent(Vertical):
         needs_status = not entry.status or entry.status == 'Triage'
         agenda_person = agenda_person_from_header(entry.header)
 
-        if entry.status == 'List' and entry.context:
+        if entry.status == 'List' and entry.list_category:
             return True
         if needs_status and bool(agenda_person):
             # Agenda items are always Current Project -- don't ask. `D` on the
@@ -1444,10 +1474,9 @@ class BaseEntryContent(Vertical):
                 if area:
                     kwargs['area'] = area
             if kwargs:
-                props = build_property_update(**kwargs)
                 try:
                     await loop.run_in_executor(
-                        None, update_page, entry.page_id, props
+                        None, partial(triage_entry, entry, **kwargs)
                     )
                 except Exception as e:
                     self.app.notify(f'⚠ Save failed: {e}', severity='error')
@@ -1457,17 +1486,8 @@ class BaseEntryContent(Vertical):
             self.app.notify(f'✓ "{title}" → Someday/Maybe{suffix}')
             return True
 
-        if not entry.context and status != 'List' and bool(agenda_person):
-            # "@Sam: raise the budget" already names its context -- don't ask
-            # for one. add_context is idempotent, so a known person is a no-op.
-            from gtd.notion.client import add_context
-
-            await asyncio.get_running_loop().run_in_executor(
-                None, add_context, agenda_person
-            )
-            kwargs['context'] = agenda_person
-        elif not entry.context:
-            if status == 'List':
+        if status == 'List':
+            if not entry.list_category:
                 from gtd.notion.client import get_list_categories
 
                 list_categories = (
@@ -1485,69 +1505,80 @@ class BaseEntryContent(Vertical):
                 if list_category is None:
                     return None
                 kwargs['list_category'] = list_category
-            else:
-                from gtd.notion.client import (
-                    add_context,
-                    remove_context,
-                )
+        elif not entry.context and bool(agenda_person):
+            # "@Sam: raise the budget" already names its context -- don't ask
+            # for one. ensure_context is idempotent, so a known person
+            # is a no-op.
+            from gtd.notion.client import ensure_context
 
-                loop = asyncio.get_running_loop()
-                context = None
-                while True:
-                    contexts = await loop.run_in_executor(
+            await asyncio.get_running_loop().run_in_executor(
+                None, ensure_context, agenda_person
+            )
+            kwargs['context'] = agenda_person
+        elif not entry.context:
+            from gtd.notion.client import (
+                add_context,
+                remove_context,
+            )
+
+            loop = asyncio.get_running_loop()
+            stored = backend.rules().options_editable
+            edit_rows = [
+                '──────────',
+                '[+ Add new context]',
+                '[- Remove context]',
+            ]
+            context = None
+            while True:
+                contexts = await loop.run_in_executor(
+                    None, get_select_options, 'Context'
+                )
+                context = await self.app.push_screen_wait(
+                    SelectModal(
+                        f'Context: {title}',
+                        [
+                            *sorted(contexts),
+                            *(edit_rows if stored else []),
+                        ],
+                        allow_new=not stored,
+                        hidden_prefix=AGENDA_CONTEXT_PREFIX,
+                    )
+                )
+                if context is None:
+                    return None
+                if context == '[+ Add new context]':
+                    new_name = await self.app.push_screen_wait(
+                        InputModal('New context name')
+                    )
+                    if bool(new_name):
+                        await loop.run_in_executor(None, add_context, new_name)
+                        self.app.notify(f'✓ Added context: {new_name}')
+                    continue
+                if context == '[- Remove context]':
+                    contexts_to_remove = await loop.run_in_executor(
                         None, get_select_options, 'Context'
                     )
-                    context = await self.app.push_screen_wait(
+                    remove_name = await self.app.push_screen_wait(
                         SelectModal(
-                            f'Context: {title}',
-                            [
-                                *sorted(contexts),
-                                '──────────',
-                                '[+ Add new context]',
-                                '[- Remove context]',
-                            ],
+                            'Remove context',
+                            sorted(contexts_to_remove),
                             allow_new=False,
-                            hidden_prefix=AGENDA_CONTEXT_PREFIX,
                         )
                     )
-                    if context is None:
-                        return None
-                    if context == '[+ Add new context]':
-                        new_name = await self.app.push_screen_wait(
-                            InputModal('New context name')
+                    if bool(remove_name):
+                        await loop.run_in_executor(
+                            None, remove_context, remove_name
                         )
-                        if bool(new_name):
-                            await loop.run_in_executor(
-                                None, add_context, new_name
-                            )
-                            self.app.notify(f'✓ Added context: {new_name}')
-                        continue
-                    if context == '[- Remove context]':
-                        contexts_to_remove = await loop.run_in_executor(
-                            None, get_select_options, 'Context'
-                        )
-                        remove_name = await self.app.push_screen_wait(
-                            SelectModal(
-                                'Remove context',
-                                sorted(contexts_to_remove),
-                                allow_new=False,
-                            )
-                        )
-                        if bool(remove_name):
-                            await loop.run_in_executor(
-                                None, remove_context, remove_name
-                            )
-                            msg = f'✓ Removed context: {remove_name}'
-                            self.app.notify(msg)
-                        continue
-                    if context != '──────────':
-                        break
-                kwargs['context'] = context
+                        msg = f'✓ Removed context: {remove_name}'
+                        self.app.notify(msg)
+                    continue
+                if context != '──────────':
+                    break
+            kwargs['context'] = context
 
         if status == 'List':
-            props = build_property_update(**kwargs)
             await asyncio.get_running_loop().run_in_executor(
-                None, update_page, entry.page_id, props
+                None, partial(triage_entry, entry, **kwargs)
             )
             cat = kwargs.get('list_category', entry.list_category)
             self.app.notify(f'✓ "{title}" → List [{cat}]')
@@ -1638,10 +1669,9 @@ class BaseEntryContent(Vertical):
         if not kwargs:
             return True
 
-        props = build_property_update(**kwargs)
         try:
             await asyncio.get_running_loop().run_in_executor(
-                None, update_page, entry.page_id, props
+                None, partial(triage_entry, entry, **kwargs)
             )
         except Exception as e:
             self.app.notify(f'⚠ Save failed: {e}', severity='error')
@@ -1693,8 +1723,11 @@ class ProjectsBrowseScreen(
         Binding('k', 'cursor_up', show=False),
     ]
 
-    def __init__(self, entries: list[ProjectEntry]) -> None:
+    def __init__(
+        self, entries: list[ProjectEntry], title: str = 'Current Projects'
+    ) -> None:
         super().__init__()
+        self._title = title
         self._entries = list(entries)
         self._to_someday: list[ProjectEntry] = []
         self._to_drop: list[ProjectEntry] = []
@@ -1706,7 +1739,7 @@ class ProjectsBrowseScreen(
         s = 's' if n != 1 else ''
         with Vertical(classes='modal-box'):
             yield Static(
-                f'Current Projects  [dim]({n} item{s})[/dim]',
+                f'{self._title}  [dim]({n} item{s})[/dim]',
                 classes='sb-title',
                 markup=True,
             )
@@ -1753,7 +1786,7 @@ class ProjectsBrowseScreen(
         n = len(self._entries)
         s = 's' if n != 1 else ''
         self.query_one('.sb-title', Static).update(
-            f'Current Projects  [dim]({n} item{s})[/dim]'
+            f'{self._title}  [dim]({n} item{s})[/dim]'
         )
         if not self._entries:
             self.dismiss(self._result())
@@ -1812,8 +1845,8 @@ class ProjectsBrowseScreen(
         self.query_one('#sb-list', VimListView).action_cursor_up()
 
 
-async def _review_projects(app: App[Any]) -> int:
-    """Browse Current Projects. Returns count."""
+async def _review_projects(app: App[Any], step: str = 'projects') -> int:
+    """Browse Current Projects, or the incubating ones. Returns count."""
     from gtd.notion.client import (
         archive_page,
         build_property_update,
@@ -1821,16 +1854,21 @@ async def _review_projects(app: App[Any]) -> int:
     )
     from gtd.notion.views import entries_for_status
 
+    title, follow_up = 'Current Projects', None
+    if backend.rules().review_splits_projects:
+        follow_up = 'due'
+    if step == 'incubation':
+        title, follow_up = 'Incubation', 'future'
     loop = asyncio.get_running_loop()
     entries = await loop.run_in_executor(
         None,
-        lambda: entries_for_status('Current Project'),
+        partial(entries_for_status, 'Current Project', follow_up=follow_up),
     )
     if not entries:
-        app.notify('No current projects.')
+        app.notify(f'No {title.lower()}.')
         return 0
 
-    result = await app.push_screen_wait(ProjectsBrowseScreen(entries))
+    result = await app.push_screen_wait(ProjectsBrowseScreen(entries, title))
     to_someday, step_updates, to_drop = result
     for entry in to_someday:
         await loop.run_in_executor(
@@ -2261,17 +2299,18 @@ class WeeklyReviewScreen(ModalScreen[bool]):
         self,
         inbox_entries: list[ProjectEntry],
         inbox_count: int,
+        saved: list[bool] | None = None,
     ) -> None:
         super().__init__()
         self._inbox_entries = inbox_entries
         self._inbox_count = inbox_count
         self._steps: list[dict[str, Any]] = self._build_steps()
         self._focused = 0
-        self._restore_state()
+        self._restore_state(saved)
 
     def _build_steps(self) -> list[dict[str, Any]]:
         steps = []
-        for label, action in _GTD_REVIEW_STEPS:
+        for label, action in review_steps():
             if action == 'triage':
                 if self._inbox_count == 0:
                     display = 'Process Inbox  [dim](empty ✓)[/dim]'
@@ -2288,18 +2327,26 @@ class WeeklyReviewScreen(ModalScreen[bool]):
                 steps.append({'label': label, 'done': False, 'action': action})
         return steps
 
-    def _restore_state(self) -> None:
+    def _restore_state(self, saved: list[bool] | None) -> None:
         from gtd.storage import load_review_state
 
-        saved = load_review_state(len(self._steps))
+        if saved is None:
+            saved = load_review_state(len(self._steps))
         for i, done in enumerate(saved):
             if done and not self._steps[i]['done']:
                 self._steps[i]['done'] = True
 
-    def _save_state(self) -> None:
+    async def _save_state(self) -> bool:
         from gtd.storage import save_review_state
 
-        save_review_state([s['done'] for s in self._steps])
+        try:
+            await asyncio.to_thread(
+                save_review_state, [s['done'] for s in self._steps]
+            )
+        except Exception as e:
+            self.app.notify(f'⚠ Step not saved: {e}', severity='error')
+            return False
+        return True
 
     @override
     def compose(self) -> ComposeResult:
@@ -2360,10 +2407,11 @@ class WeeklyReviewScreen(ModalScreen[bool]):
             inbox_content = self.app.query_one(InboxContent)
             inbox_content.seed_entries(self._inbox_entries)
             return await inbox_content.triage_entries(self._inbox_entries)
-        if action == 'projects':
-            n = await _review_projects(self.app)
+        if action in ('projects', 'incubation'):
+            n = await _review_projects(self.app, action)
             if n > 0:
-                step['label'] = f'Review Projects  [dim]({n} reviewed)[/dim]'
+                what = 'Projects' if action == 'projects' else 'Incubation'
+                step['label'] = f'Review {what}  [dim]({n} reviewed)[/dim]'
         elif action == 'waiting':
             n = await _review_waiting_for(self.app)
             if n > 0:
@@ -2413,15 +2461,18 @@ class WeeklyReviewScreen(ModalScreen[bool]):
         step = self._steps[self._focused]
         if step['done']:
             step['done'] = False
+            if not await self._save_state():
+                step['done'] = True
             self._refresh_steps()
-            self._save_state()
             return
 
         completed = await self._run_step(step)
         if completed:
             step['done'] = True
-            self._save_state()
-            self._advance()
+            if await self._save_state():
+                self._advance()
+            else:
+                completed = step['done'] = False
         self._refresh_steps()
         if completed:
             await self._celebrate_step(step)
@@ -2437,7 +2488,7 @@ class WeeklyReviewScreen(ModalScreen[bool]):
             return
         from gtd.storage import reset_review_state
 
-        reset_review_state()
+        await asyncio.to_thread(reset_review_state)
         for step in self._steps:
             step['done'] = False
         self._refresh_steps()
@@ -2506,7 +2557,9 @@ class NextStepsContent(BaseEntryContent):
     @override
     def _fetch(self) -> list[ProjectEntry]:
         from gtd.notion.views import next_steps_entries
+        from gtd.storage import refresh_review_state
 
+        refresh_review_state()
         return next_steps_entries()
 
     @work(thread=True)
@@ -2688,10 +2741,11 @@ class NextStepsContent(BaseEntryContent):
             )
 
         if confirmed:
-            self._mark_habit_done(item)
+            await self._mark_habit_done(item)
 
     async def _run_weekly_review_flow(self) -> bool:
         from gtd.notion.views import inbox_entries
+        from gtd.storage import load_review_state
 
         loop = asyncio.get_running_loop()
 
@@ -2704,17 +2758,26 @@ class NextStepsContent(BaseEntryContent):
         except Exception:
             found = []
 
+        try:
+            saved = await loop.run_in_executor(
+                None, load_review_state, len(review_steps())
+            )
+        except Exception as e:
+            # Opening with blank ticks would save the blanks over real ones.
+            self.app.notify(f'⚠ Review not opened: {e}', severity='error')
+            return False
+
         return (
             await self.app.push_screen_wait(
-                WeeklyReviewScreen(found, len(found))
+                WeeklyReviewScreen(found, len(found), saved)
             )
             or False
         )
 
-    def _mark_habit_done(self, item: WeeklyHabitItem) -> None:
+    async def _mark_habit_done(self, item: WeeklyHabitItem) -> None:
         from gtd.storage import set_weekly_habit_date
 
-        set_weekly_habit_date(item.habit_key)
+        await asyncio.to_thread(set_weekly_habit_date, item.habit_key)
         item.refresh_label()
         self._update_detail()
         self.app.refresh_bindings()
@@ -2743,16 +2806,15 @@ class NextStepsContent(BaseEntryContent):
         if not bool(date):
             self.app.notify('Could not parse date', severity='warning')
             return
-        self._snooze_worker(entry.page_id, date)
+        self._snooze_worker(entry, date)
         self._remove_entry_and_refocus(entry.page_id)
         self.app.notify(f'✓ "{entry.header.strip()}" → {date}')
 
     @work(thread=True)
-    def _snooze_worker(self, page_id: str, date: str) -> None:
-        from gtd.notion.client import build_property_update, update_page
+    def _snooze_worker(self, entry: ProjectEntry, date: str) -> None:
+        from gtd.notion.client import snooze_entry
 
-        props = build_property_update(follow_up_date=date)
-        update_page(page_id, props)
+        snooze_entry(entry, date)
 
     @work()
     async def action_waiting_for(self) -> None:
@@ -3207,7 +3269,11 @@ class SomedayContent(BaseEntryContent):
             items = by_area.get(area, [])
             items.sort(key=lambda e: (e.due_date or '\xff', e.header))
             n = len(items)
-            label = f'{area}  ({n})' if n else f'{area}  [dim](empty)[/dim]'
+            label = (
+                f'{_literal(area)}  ({n})'
+                if n
+                else f'{_literal(area)}  [dim](empty)[/dim]'
+            )
             rows.append(SeparatorListItem(label))
             rows.extend(EntryListItem(entry) for entry in items)
 
@@ -3239,7 +3305,11 @@ class SomedayContent(BaseEntryContent):
         loop = asyncio.get_running_loop()
         categories = await loop.run_in_executor(None, get_list_categories)
         cat = await self.app.push_screen_wait(
-            SelectModal('Add to which list?', sorted(categories))
+            SelectModal(
+                'Add to which list?',
+                sorted(categories),
+                allow_new=not backend.rules().options_editable,
+            )
         )
         if not bool(cat):
             return
@@ -3265,7 +3335,11 @@ class SomedayContent(BaseEntryContent):
             return
         options = ['(no area)', *sorted(self._all_areas())]
         choice = await self.app.push_screen_wait(
-            SelectModal('Assign area', options)
+            SelectModal(
+                'Assign area',
+                options,
+                allow_new=not backend.rules().options_editable,
+            )
         )
         if not bool(choice):
             return
@@ -3401,8 +3475,10 @@ class SnoozedContent(BaseEntryContent):
 
 def _render_list_item_detail(entry: ProjectEntry, notes: str | None) -> str:
     lines = [
-        f'[bold cyan]{entry.header.strip()}[/bold cyan]',
-        f'[dim]{entry.list_category}[/dim]' if entry.list_category else '',
+        f'[bold cyan]{_literal(entry.header.strip())}[/bold cyan]',
+        f'[dim]{_literal(entry.list_category)}[/dim]'
+        if entry.list_category
+        else '',
         '',
     ]
     if notes is None:
@@ -3410,7 +3486,7 @@ def _render_list_item_detail(entry: ProjectEntry, notes: str | None) -> str:
     elif notes.strip():
         lines.append('[dim]── Notes ──[/dim]')
         for line in notes.split('\n'):
-            lines.append(f'  {line}' if line.strip() else '')
+            lines.append(f'  {_literal(line)}' if line.strip() else '')
     else:
         lines.append('[dim]No notes. Press E to add.[/dim]')
     return '\n'.join(lines)
@@ -3490,7 +3566,11 @@ class ListsContent(BaseEntryContent):
             items = by_cat.get(cat, [])
             items.sort(key=lambda e: (e.success_condition or '\xff', e.header))
             n = len(items)
-            label = f'{cat}  ({n})' if n else f'{cat}  [dim](empty)[/dim]'
+            label = (
+                f'{_literal(cat)}  ({n})'
+                if n
+                else f'{_literal(cat)}  [dim](empty)[/dim]'
+            )
             rows.append(SeparatorListItem(label))
             rows.extend(ListEntryListItem(entry) for entry in items)
 
@@ -3570,18 +3650,14 @@ class ListsContent(BaseEntryContent):
 
     @work()
     async def action_add_item(self) -> None:
-        from gtd.notion.client import (
-            get_projects_db_id,
-            get_token,
-            NOTION_API_URL,
-            NOTION_VERSION,
-        )
-        import httpx
-        from gtd.notion.client import _handle_response
-        from datetime import UTC, datetime as _dt
+        from gtd.notion.client import create_list_item
 
         target = await self.app.push_screen_wait(
-            SelectModal('Add to which list?', self._all_categories())
+            SelectModal(
+                'Add to which list?',
+                self._all_categories(),
+                allow_new=not backend.rules().options_editable,
+            )
         )
         if not bool(target):
             return
@@ -3599,35 +3675,13 @@ class ListsContent(BaseEntryContent):
             )
         )
 
-        loop = asyncio.get_running_loop()
-        db_id = await loop.run_in_executor(None, get_projects_db_id)
-        token = await loop.run_in_executor(None, get_token)
-        url = f'{NOTION_API_URL}/pages'
-        headers = {
-            'Authorization': f'Bearer {token}',
-            'Content-Type': 'application/json',
-            'Notion-Version': NOTION_VERSION,
-        }
-        props: dict[str, Any] = {
-            'Header': {'title': [{'text': {'content': name.strip()}}]},
-            'Status': {'select': {'name': 'List'}},
-            'List Category': {'select': {'name': target}},
-            'Created Date': {
-                'date': {
-                    'start': _dt.now(tz=UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
-                }
-            },
-        }
-        if bool(service) and service.strip():
-            props['Success Condition'] = {
-                'rich_text': [{'text': {'content': service.strip()}}]
-            }
-        payload = {'parent': {'database_id': db_id}, 'properties': props}
-        response = await loop.run_in_executor(
+        await asyncio.get_running_loop().run_in_executor(
             None,
-            lambda: httpx.post(url, headers=headers, json=payload),
+            create_list_item,
+            name.strip(),
+            target,
+            (service or '').strip(),
         )
-        _handle_response(response)
         self._load_entries()
         self.app.notify(f'✓ Added "{name.strip()}" to {target}')
 
@@ -3703,7 +3757,11 @@ class ListsContent(BaseEntryContent):
             'Current Project',
         ]
         dest = await self.app.push_screen_wait(
-            SelectModal('Move to…', destinations)
+            SelectModal(
+                'Move to…',
+                destinations,
+                allow_new=not backend.rules().options_editable,
+            )
         )
         if not bool(dest) or dest == '── Status ──':
             return
@@ -3900,8 +3958,8 @@ def _today_load_text(day: CalDay) -> str:
 
 def _cal_entry_line(entry: ProjectEntry) -> str:
     icon = STATUS_ICONS.get(entry.status, '·')
-    ctx = f'  [dim]{entry.context}[/dim]' if entry.context else ''
-    return f'  {icon} {entry.header.strip()}{ctx}'
+    ctx = f'  [dim]{_literal(entry.context)}[/dim]' if entry.context else ''
+    return f'  {icon} {_literal(entry.header.strip())}{ctx}'
 
 
 def _entries_on(entries: list[ProjectEntry], day: date) -> list[ProjectEntry]:
@@ -4131,8 +4189,12 @@ def _classify_network_error(
     err: BaseException,
 ) -> tuple[str, _Severity] | None:
     """(message, severity) for network errors; None means re-raise."""
+    import click
     import httpx
 
+    # Tarn's errors, and a wrong setting: plain text, safe to show.
+    if isinstance(err, click.ClickException):
+        return err.message, 'error'
     if isinstance(err, httpx.TimeoutException):
         return 'Notion timed out — try again', 'warning'
     if isinstance(err, httpx.RequestError):
@@ -4151,9 +4213,11 @@ _TAB_LABELS: dict[str, str] = {
 
 
 def _entry_canonical_tab(entry: ProjectEntry, today: str) -> str:
+    from gtd.notion.views import is_deferred
+
     status = entry.status or ''
     if status == 'Current Project':
-        if bool(entry.follow_up_date) and entry.follow_up_date > today:
+        if is_deferred(entry, today):
             return 'tab-snoozed'
         return 'tab-next-steps'
     if status == 'Waiting For':
@@ -4365,9 +4429,10 @@ class GTDApp(App[None]):
             if classified:
                 msg, severity = classified
                 # The row may already show the change: most actions update the
-                # list first and write to Notion in the background.
+                # list first and write in the background.
                 self.notify(
-                    f'{msg}. Recent changes may not be saved; R to refresh',
+                    f'{msg.rstrip(".")}. Recent changes may not be saved; '
+                    'R to refresh',
                     severity=severity,
                 )
                 return
@@ -4376,4 +4441,5 @@ class GTDApp(App[None]):
 
 def run_gtd_tui() -> None:
     """Launch the unified GTD TUI."""
+    backend.check()
     GTDApp().run()

@@ -38,7 +38,7 @@ from gtd.notion.client import (
     update_page,
     archive_page,
 )
-from gtd import storage
+from gtd import backend, storage
 from gtd.notion.log import _is_recurring
 from gtd.notion.models import ProjectEntry, advance_steps
 from gtd.notion.schema import STATUSES
@@ -71,7 +71,20 @@ EXCLUDE_THESE = [  # attributes not currently ever needed in iOS Shortcuts
 # regardless, but without this the webapp only finds that out the hard way.
 _NEXT_STEPS_EXCLUDES = [f for f in EXCLUDE_THESE if f != 'status']
 
+backend.refuse_tarn('The gtd API and web app')
+
 app = Flask(__name__)
+
+
+@app.before_request
+def refuse_tarn_data() -> _ErrorResponse | None:
+    """The setting can change under a running server; tarn stays private."""
+    try:
+        backend.refuse_tarn('The gtd API and web app')
+    except backend.BackendError as e:
+        return jsonify(error=e.message), 503
+    return None
+
 
 WEBAPP_DIR = Path(__file__).parent / 'webapp'
 
