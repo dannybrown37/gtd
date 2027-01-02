@@ -81,6 +81,20 @@ def test_a_renamed_item_can_still_be_changed_by_its_old_row(tarn: FakeTarn):
     assert tarn['Oil fence']['context'] == 'Shed'
 
 
+def test_every_other_action_follows_a_rename_too(tarn: FakeTarn):
+    tarn['Paint fence']['status'] = 'Triage'
+    entry = _entry()
+    client.update_page(FENCE, client.build_property_update(name='Stain fence'))
+    body = client.get_page_body(FENCE)
+    client.replace_page_body(FENCE, 'two coats', was=body)
+    client.triage_entry(entry, status='Waiting For', context='Phone')
+    assert set(tarn.notes) == {'GTD/Stain fence.md', 'GTD/Mow lawn.md'}
+    assert tarn.notes['GTD/Stain fence.md'].body == 'two coats'
+    assert tarn['Stain fence']['status'] == 'Waiting For'
+    client.archive_page(FENCE)
+    assert list(tarn.trash) == ['GTD/Stain fence.md']
+
+
 def test_an_old_name_used_again_means_the_new_item(tarn: FakeTarn):
     client.update_page(FENCE, client.build_property_update(name='Stain fence'))
     tarn.notes[FENCE] = item()
@@ -130,6 +144,12 @@ def test_the_same_step_ticked_twice_moves_on_once(tarn: FakeTarn):
     client.advance_step(FENCE, steps)
     client.advance_step(FENCE, steps)
     assert tarn['Paint fence']['next_step'] == '1. Sand\n2. Paint'
+
+
+def test_a_tick_on_an_old_row_keeps_steps_changed_in_tarn(tarn: FakeTarn):
+    tarn['Paint fence']['next_step'] = '1. Scrape\n2. Paint'
+    client.advance_step(FENCE, '1. Buy paint\n2. Paint')
+    assert tarn['Paint fence']['next_step'] == '1. Scrape\n2. Paint'
 
 
 def test_reschedule_is_tarns(tarn: FakeTarn):
@@ -183,7 +203,25 @@ def test_a_list_item_is_made_whole(tarn: FakeTarn):
     }
 
 
+def test_an_unreadable_list_is_an_error_not_an_empty_one(
+    tarn: FakeTarn, monkeypatch
+):
+    monkeypatch.setattr(tarn, '_items', lambda _b: {'items': None})
+    with pytest.raises(TarnError, match='cannot read'):
+        views.inbox_entries()
+
+
 # --- Notes ---
+
+
+@pytest.mark.parametrize('missing', ['body', 'hash'])
+def test_an_unreadable_note_is_an_error_not_text(
+    tarn: FakeTarn, monkeypatch, missing
+):
+    reply = {'body': 'one coat', 'hash': 'x', missing: None}
+    monkeypatch.setattr(tarn, '_read', lambda _path: reply)
+    with pytest.raises(TarnError, match='cannot read'):
+        client.get_page_body(FENCE)
 
 
 def test_saving_notes_leaves_the_properties_alone(tarn: FakeTarn):
@@ -301,6 +339,9 @@ def test_ticks_and_completion_are_shared_with_tarn(tarn: FakeTarn):
         'lastCompleted': '2026-01-05',
         'startedAt': _day(0),
     }
+    tarn.review['startedAt'] = _day(-2)
+    storage.set_review_step(3, done=False)
+    assert tarn.review['startedAt'] == _day(-2)
     assert not storage.habit_done_this_week('weekly_review')
     storage.set_weekly_habit_date('weekly_review')
     assert tarn.review == {

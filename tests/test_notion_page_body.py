@@ -84,6 +84,27 @@ def test_changed_lines_update_in_place_and_extras_are_deleted(api):
     ]
 
 
+@pytest.mark.parametrize(
+    ('text', 'writes'),
+    [
+        ('one\ntwo', []),
+        ('ONE\ntwo', [('patch', ['blocks', 'a'], _paragraph('ONE'))]),
+        ('one', [('delete', 'c')]),
+        ('', [('delete', 'a'), ('delete', 'c')]),
+    ],
+)
+def test_blocks_the_notes_cannot_show_are_left_alone(api, text, writes):
+    state, calls = api
+    state['blocks'] = [
+        _block('a', 'one'),
+        {'id': 'b', 'type': 'image', 'image': {}},
+        _block('c', 'two'),
+        _block('d', 'A title', 'heading_1'),
+    ]
+    client.replace_page_body('p', text)
+    assert _writes(calls) == writes
+
+
 def test_clearing_the_notes_deletes_every_block(api):
     state, calls = api
     state['blocks'] = [_block('a', 'one'), _block('b', 'two')]
