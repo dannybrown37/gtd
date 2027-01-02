@@ -1,3 +1,9 @@
+## v0.14.1 (2027-01-02)
+
+### Fix
+
+- saving notes no longer deletes images and headings
+
 ## v0.14.0 (2026-12-27)
 
 ### Feat
