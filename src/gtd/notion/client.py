@@ -515,7 +515,12 @@ def replace_page_body(
     url = f'{NOTION_API_URL}/blocks/{page_id}/children'
     response = _get(url)
     _handle_response(response)
-    old_blocks = response.json().get('results', [])
+    # The text never showed an image or a heading, so it can't mean to drop it.
+    old_blocks = [
+        block
+        for block in response.json().get('results', [])
+        if block['type'] in BLOCK_PREFIXES
+    ]
 
     new_lines = text.split('\n') if text.strip() else []
 
