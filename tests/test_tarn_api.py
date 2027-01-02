@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from typing import TYPE_CHECKING
 
@@ -144,6 +146,40 @@ def test_a_write_that_never_left_is_sent_over_a_new_link(tarn: FakeTarn):
     assert NOTE in tarn.trash
 
 
+def test_a_link_that_hangs_is_replaced(tarn: FakeTarn, monkeypatch):
+    answer = tarn._answer  # noqa: SLF001
+
+    def hang_once(_request: httpx.Request) -> httpx.Response:
+        monkeypatch.setattr(tarn, '_answer', answer)
+        msg = 'too slow'
+        raise httpx.ReadTimeout(msg)
+
+    monkeypatch.setattr(tarn, '_answer', hang_once)
+    assert api.call('GET', '/api/gtd/items')['items']
+    assert tarn.reconnects == 1
+
+
+def test_one_write_ends_before_the_next_is_sent(tarn: FakeTarn, monkeypatch):
+    answer = tarn._answer  # noqa: SLF001
+    both_inside = threading.Barrier(2)
+    overlapped: list[bool] = []
+
+    def wait_for_the_other(request: httpx.Request) -> httpx.Response:
+        try:
+            both_inside.wait(0.3)
+            overlapped.append(True)
+        except threading.BrokenBarrierError:
+            pass
+        return answer(request)
+
+    monkeypatch.setattr(tarn, '_answer', wait_for_the_other)
+    with ThreadPoolExecutor(2) as pool:
+        for write in [pool.submit(_capture) for _ in range(2)]:
+            write.result()
+    assert len(tarn.requests) == 2
+    assert overlapped == []
+
+
 def test_it_gives_up_after_one_new_link(tarn: FakeTarn):
     tarn.unreachable = 5
     with pytest.raises(link.TarnError, match='did not answer'):
@@ -170,7 +206,7 @@ def test_an_unreadable_reply_is_an_error(tarn: FakeTarn, monkeypatch, content):
         api.call('GET', '/api/gtd/items')
 
 
-def test_the_client_ignores_proxies_and_redirects_and_logs_no_urls(
+def test_the_client_uses_only_the_socket_and_logs_no_urls(
     monkeypatch, tmp_path: Path
 ):
     monkeypatch.setenv('HTTP_PROXY', 'http://proxy.example:1')
@@ -184,4 +220,6 @@ def test_the_client_ignores_proxies_and_redirects_and_logs_no_urls(
         assert client.trust_env is False
         assert client.follow_redirects is False
         assert not client._mounts  # noqa: SLF001
+        # The network guard blocks a real request, so look at the transport.
+        assert client._transport._pool._uds == str(tmp_path / 's')  # noqa: SLF001
     assert not logging.getLogger('httpx').isEnabledFor(logging.INFO)

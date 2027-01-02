@@ -338,13 +338,22 @@ def test_triage_in_the_terminal_takes_a_new_context(
         offered.append(options)
         return next(picks)
 
-    answers = iter(['Shed', 'Buy hinges', '', '', ''])
+    answers = iter(
+        ['Shed', 'Buy hinges', 'It shuts', '2026-08-01', '2026-07-20']
+    )
     monkeypatch.setattr(triage, 'fzf_on_a_list', pick)
     monkeypatch.setattr(triage, 'prompt_input', lambda _q: next(answers))
     triage.process_triage()
     assert '[- Remove]' not in offered[1]
-    assert tarn['Fix gate']['context'] == 'Shed'
-    assert tarn['Fix gate']['next_step'] == 'Buy hinges'
+    assert tarn['Fix gate'] == {
+        'status': 'Current Project',
+        'context': 'Shed',
+        'next_step': 'Buy hinges',
+        'success': 'It shuts',
+        'due': '2026-08-01',
+        'follow_up': '2026-07-20',
+        'created': '2026-07-01',
+    }
 
 
 @pytest.mark.parametrize(
